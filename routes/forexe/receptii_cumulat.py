@@ -29,6 +29,9 @@ CAND SE APLICA (ca sa nu strige degeaba la un contract rezervat integral dinaint
   * (04.11.2026, operator) SE ARATA DOAR cazul in care receptionat > rezervat. Rezervat > receptionat e normal
     (rezervarea se poate face peste ce s-a receptionat pana atunci) si NU mai e raportat; scutirea din 31.10
     («receptia a venit mai tarziu») acopera doar acel caz, deci nu mai e apelata.
+  * (04.11.2026, operator) «receptionat» din comparatie = receptiile pana in ziua respectiva MINUS incasarile
+    (`FX_Plati.Suma < 0`, Tip INCASARE) pana in aceeasi zi: o incasare scade rezervarea, nu receptiile
+    (AAB2KRFBS6H: incasare -683,26 la 13.08, rezervarea a scazut cu 683,26 la 23.09).
 `DIF` se aduna ca in ordonantare (`ord_edit._SQL_REC_ANT`): fara versiunile sterse.
 
 NEVERIFICAT: nu a rulat pe MariaDB si nu a trecut prin niciun test. Pe jurnalul AAB2FH3R3FF (un singur
@@ -57,6 +60,15 @@ _SQL_RECEPTII = (
     "  FROM FX_Receptii R JOIN FX_Receptii_H H ON R.IDRH = H.IDRH "
     " WHERE COALESCE(H.Sters, 0) = 0 AND R.CodIndicator IS NOT NULL AND R.Data IS NOT NULL{filtru} "
     " GROUP BY R.CodAngajament, R.CodIndicator, DATE(R.Data)"
+)
+
+# (operator, 04.11.2026) A negative payment (`Tip = 'INCASARE'`: a refund / a credit invoice paid back) lowers the
+# reservation but not the receptions, so receptions may legitimately exceed the reservation by what was collected.
+_SQL_INCASARI = (
+    "SELECT P.CodAngajament, P.CodIndicator, DATE(P.Data_plata) AS Zi, SUM(P.Suma) AS Suma "
+    "  FROM FX_Plati P "
+    " WHERE P.Suma < 0 AND P.CodIndicator IS NOT NULL AND P.Data_plata IS NOT NULL{filtru} "
+    " GROUP BY P.CodAngajament, P.CodIndicator, DATE(P.Data_plata)"
 )
 
 
@@ -129,6 +141,13 @@ def gaseste_receptii_nepotrivite(cursor, cod: Optional[str] = None) -> Dict[str,
         if zi is not None:
             receptii[(str(r["CodAngajament"]), str(r["CodIndicator"]))][zi] = _num(r["Dif"])
 
+    cursor.execute(_SQL_INCASARI.format(filtru=filtru_c.replace("R.", "P.")), parametri)
+    incasari: Dict[tuple, Dict[date, float]] = defaultdict(dict)
+    for r in cursor.fetchall():
+        zi = _zi(r["Zi"])
+        if zi is not None:
+            incasari[(str(r["CodAngajament"]), str(r["CodIndicator"]))][zi] = _num(r["Suma"])
+
     puncte: Dict[tuple, List[tuple]] = defaultdict(list)
     for (cod_ang, indicator, zi), randuri in pe_zi.items():
         puncte[(cod_ang, indicator)].append((zi, randuri))
@@ -136,6 +155,7 @@ def gaseste_receptii_nepotrivite(cursor, cod: Optional[str] = None) -> Dict[str,
     rezultat: Dict[str, List[dict]] = defaultdict(list)
     for (cod_ang, indicator), lista in puncte.items():
         zile_rec = receptii.get((cod_ang, indicator), {})
+        zile_incasari = incasari.get((cod_ang, indicator), {})
         verificari = []
         for zi, randuri in sorted(lista, key=lambda x: x[0]):
             if zi not in zile_rec:
@@ -145,7 +165,9 @@ def gaseste_receptii_nepotrivite(cursor, cod: Optional[str] = None) -> Dict[str,
             # the receptions, so it says nothing about them (AAB2FTFNE46: 50.000 reserved, 2.000 received on day one).
             if capat is None or capat["init"]:
                 continue
-            cumulat = round(sum(v for z, v in zile_rec.items() if z <= zi), 2)
+            # Receptions up to the day, minus what was collected back (negative payments) up to the same day.
+            cumulat = round(sum(v for z, v in zile_rec.items() if z <= zi)
+                            + sum(v for z, v in zile_incasari.items() if z <= zi), 2)
             verificari.append((zi, capat["def"], cumulat, abs(cumulat - capat["def"]) < TOLERANTA))
         if sum(1 for v in verificari if v[3]) < MIN_ZILE_POTRIVITE:
             continue
