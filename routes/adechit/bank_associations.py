@@ -56,9 +56,9 @@ def available(repo, args):
         except (ValueError, TypeError) as error:
             raise DomainError('FILTER', 'Luna extraselor este invalidă.', 400) from error
         following = date(first.year + (first.month == 12), first.month % 12 + 1, 1)
-        clauses.extend(['e.DataDoc>=%s', 'e.DataDoc<%s'])
+        clauses.extend(['f.DataExtras>=%s', 'f.DataExtras<%s'])
         params.extend([first.isoformat(), following.isoformat()])
-    for clause, value in [('e.DataDoc>=%s', start), ('e.DataDoc<=%s', end), ('e.IDFXE<%s', int(cursor) if cursor else None)]:
+    for clause, value in [('f.DataExtras>=%s', start), ('DATE(f.DataExtras)<=%s', end), ('e.IDFXE<%s', int(cursor) if cursor else None)]:
         if value is not None:
             clauses.append(clause)
             params.append(value)
@@ -87,9 +87,11 @@ def available(repo, args):
 
 
 def available_periods(repo):
-    rows = repo.query('SELECT DISTINCT YEAR(DataDoc) AS year, MONTH(DataDoc) AS month FROM FX_Extrase '
-                     'WHERE DataDoc IS NOT NULL AND YEAR(DataDoc)>0 AND MONTH(DataDoc) BETWEEN 1 AND 12 '
-                     'AND suma_credit>0 AND COALESCE(suma_debit,0)=0 '
+    rows = repo.query('SELECT DISTINCT YEAR(f.DataExtras) AS year, MONTH(f.DataExtras) AS month '
+                     'FROM FX_Extrase e JOIN FX_Extrase_H h ON h.IDEXH=e.IDFXH '
+                     'JOIN FX_Extrase_F f ON f.IDEXF=h.IDEXF '
+                     'WHERE f.DataExtras IS NOT NULL AND YEAR(f.DataExtras)>0 AND MONTH(f.DataExtras) BETWEEN 1 AND 12 '
+                     'AND e.suma_credit>0 AND COALESCE(e.suma_debit,0)=0 '
                      'ORDER BY year DESC, month DESC')
     return {'periods': [{'year': int(row['year']), 'month': int(row['month']),
                          'value': f"{row['year']:04d}-{row['month']:02d}"} for row in rows]}
