@@ -9,7 +9,7 @@ from datetime import date
 from decimal import Decimal, InvalidOperation
 
 from .domain import DomainError, require
-from . import service
+from . import service, bank_numbers
 from .bank_targets import reviewed_target, ensure_payment_row
 
 
@@ -73,7 +73,9 @@ def available(repo, args):
         clauses.append(f"LOWER({explanation}) LIKE %s ESCAPE '='")
         params.append('%' + search.lower().replace('=', '==').replace('%', '=%').replace('_', '=_') + '%')
     try:
-        rows = repo.query('SELECT ' + SOURCE_SELECT + ' FROM FX_Extrase e '
+        rows = repo.query('SELECT ' + SOURCE_SELECT + ', DATE(f.DataExtras) AS DataExtras FROM FX_Extrase e '
+                          'LEFT JOIN FX_Extrase_H h ON h.IDEXH=e.IDFXH '
+                          'LEFT JOIN FX_Extrase_F f ON f.IDEXF=h.IDEXF '
                           'LEFT JOIN AD_EXTRASE_ASOCIERI a ON a.IDFXE=e.IDFXE WHERE '
                           + ' AND '.join(clauses) + ' ORDER BY e.IDFXE DESC LIMIT 151', tuple(params))
         # AD_07 removed FelDoc; the requested correspondence restores it via manual SQL.
@@ -219,13 +221,14 @@ def associate_allocations(repo, db_name, original, body, email):
     require(len(months) == 1, 'ALLOCATION_MONTH', 'Alegeți aceeași lună pentru întreaga repartizare.', 400)
     require(total == amount_of(original), 'ALLOCATION_TOTAL',
             'Totalul sumelor repartizate trebuie să fie egal cu încasarea din extras.', 400)
+    numbers = bank_numbers.allocation_numbers(repo, allocations, body.get('number_year'))
     saved = []
     # All target versions are checked before payer renewal can update related portal identities.
-    for item, (child, month, previous, attendance) in reviewed:
+    for (item, (child, month, previous, attendance)), number in zip(reviewed, numbers):
         previous = repo.get('Platitori_sub', previous['IDS'])
         require(bool(previous.get('Activ')), 'CONFLICT', 'Plătitorul s-a modificat. Reîncărcați selecția.', 409)
         source = {**original, 'suma_credit': item['amount']}
-        saved.append(write_association(repo, db_name, original, source, item,
+        saved.append(write_association(repo, db_name, original, source, {**item, 'document_number': number},
                                        (child, month, previous, attendance), email))
     return {'extract_id': original['IDFXE'], 'rows': saved, 'count': len(saved)}
 
@@ -240,7 +243,7 @@ def write_association(repo, db_name, original, source, body, target, email):
     explanation = (explanation or '').strip() or default_explanation(repo, month['IDL'])
     require(len(explanation) <= 255, 'EXPLANATION', 'Explicația poate avea maximum 255 de caractere.', 400)
     name = str(source.get('platitor_nume') or '').strip()
-    number = str(source.get('NrDoc') or '').strip()
+    number = str(body.get('document_number') if 'document_number' in body else source.get('NrDoc') or '').strip()
     require(bool(name) and bool(number), 'BANK_DOCUMENT', 'Extrasul trebuie să aibă nume plătitor și număr document.', 400)
     attendance = ensure_payment_row(repo, child, month, attendance)
     # Preserve the selected parent's contacts / portal identity, not a guessed identity from CUI.
