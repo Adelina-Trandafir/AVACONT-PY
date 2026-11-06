@@ -1,4 +1,6 @@
 import { el, paintTree, CheckBox } from './ui.js';
+import { searchDelay, SEARCH_MIN_CHARS } from './search-settings.js';
+import { searchLength } from '../utils/search-text.js';
 
 const FILTERS = [['receiver', 'Primitori', 'receivers'], ['document', 'Documente', 'documents']];
 
@@ -192,17 +194,18 @@ export function mountSelection(host, response, checked, onChange, owner, { loadB
   tree.handleLocalSearch = event => {
     clearTimeout(tree.localSearchTimeout);
     const query = event.target.value.trim().toLowerCase(), version = ++searchVersion;
+    const enough = searchLength(query) >= SEARCH_MIN_CHARS;   // spaces do not count
     tree.localSearchTimeout = setTimeout(async () => {
       if (disposed || version !== searchVersion) return;
       try {
-        if (query.length >= 3) await Promise.all(nodes.map(node => load(node.id, true)));
+        if (enough) await Promise.all(nodes.map(node => load(node.id, true)));
         if (disposed || version !== searchVersion) return;
         tree.expandedNodes.clear(); tree.treeContainer.replaceChildren(); tree.isTreeRendered = false;
-        if (query.length >= 3) tree.renderTreeWithData(query);
+        if (enough) tree.renderTreeWithData(query);
         else { tree.clearLocalSearch(false); tree.renderTree(''); }
         if (tree.searchClear) tree.searchClear.hidden = !query;
       } catch (problem) { failed(problem); }
-    }, 300);
+    }, searchDelay());
   };
   const cancelSearch = () => { ++searchVersion; clearTimeout(tree.localSearchTimeout); };
   tree.searchClear?.addEventListener('click', cancelSearch, { capture: true, signal: controller.signal });

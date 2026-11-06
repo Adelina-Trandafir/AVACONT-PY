@@ -351,8 +351,8 @@ def angajamente(dc, q=None):
 
 
 def disponibil(dc, cod, ziua):
-    """Slice KE12-03: per indicator of the angajament, the budget of its classification ON `ziua` and the receptions taken BEFORE that day -- the rule of the
-    fundamentation document (routes/forexe/ddf_edit.py: «Buget» = budget_on_day, «Receptii» = FX_Receptii with DATE(Data) < the day). A classification with no budget
+    """Slice KE12-03: per indicator of the angajament, the budget of its classification ON `ziua` and the receptions of that classification (ALL angajamente,
+    summed on IdClsf, SUM(DIF)) taken BEFORE that day -- «Buget» = budget_on_day, «Receptii» = FX_Receptii with DATE(Data) < the day. A classification with no budget
     version on that day keeps today's credit (FX_Indicatori_Buget) and the answer says so in `avertismente`.
     {ziua, indicatori: [{IdClsf, CodIndicator, Buget (or null), Receptii}], avertismente: [text]}"""
     from routes.forexe.budget_on_day import BudgetByDay, as_day  # lazy: the forexe package must not load with this module
@@ -364,9 +364,11 @@ def disponibil(dc, cod, ziua):
         _angajament(cursor, cod)
         cursor.execute(_SQL_INDICATORI, (cod,))
         indicators = cursor.fetchall()
-        cursor.execute("SELECT CodIndicator, SUM(Valoare) AS T FROM FX_Receptii WHERE CodAngajament = %s AND DATE(Data) < %s GROUP BY CodIndicator",
-                       (cod, day))
-        before = {(r["CodIndicator"] or ""): r["T"] for r in cursor.fetchall()}
+        # «Receptii» = ALL the receptions of the classification (every angajament, the same key the budget has), taken BEFORE the day; SUM(DIF) -- the delta of
+        # each snapshot -- because every re-posted reception adds a new row and SUM(Valoare) would count the same money again (same rule as Sumar / ddf_edit).
+        cursor.execute("SELECT IdClsf, SUM(DIF) AS T FROM FX_Receptii WHERE IdClsf IN (SELECT IdClsf FROM FX_Indicatori WHERE CodAngajament = %s "
+                       "AND IdClsf IS NOT NULL) AND DATE(Data) < %s GROUP BY IdClsf", (cod, day))
+        before = {r["IdClsf"]: r["T"] for r in cursor.fetchall()}
         budget = BudgetByDay(cursor)
         rows = []
         for ind in indicators:
@@ -379,7 +381,7 @@ def disponibil(dc, cod, ziua):
                     credit = cursor.fetchone()
                     value = credit["CreditBugetar"] if credit else None
             rows.append({"IdClsf": id_clsf, "CodIndicator": ind["CodIndicator"], "Buget": None if value is None else _num(value),
-                         "Receptii": _num(before.get(ind["CodIndicator"] or "", 0))})
+                         "Receptii": _num(before.get(id_clsf, 0) if id_clsf is not None else 0)})
         return {"ziua": day.isoformat(), "indicatori": rows, "avertismente": budget.warnings()}
 
 
