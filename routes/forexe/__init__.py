@@ -141,6 +141,10 @@ from . import parteneri_anaf_sync  # noqa: E402,F401
 # there (operator, 28.09.2026): PUT /api/forexe/capturi/rezervare/<idrev> and
 # /api/forexe/capturi/receptie/<idrh> -> FX_Rezervarii_IMG / FX_Receptii_IMG.
 from . import capturi  # noqa: E402,F401
+# ord_receptie_plati.py = slice 02EF-13: the payment that comes from the bank statement is attached to the lines of an
+# ordonantare made from a reception (automatic rule + by hand): POST /api/forexe/ord/leaga-plati-automat,
+# GET /api/forexe/ord/plata/<id>/linii-candidate, POST /api/forexe/ord/leaga-plata.
+from . import ord_receptie_plati  # noqa: E402,F401
 # note_cab.py = the «Nota contabila corectie CAB» (F1135) K-BOT makes for the ERRRRRRRRRR
 # operations of «Operatiuni necorectate» (slice 0088); its PDF goes through pdf.py (family _NC).
 from . import note_cab  # noqa: E402,F401
