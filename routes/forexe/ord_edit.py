@@ -94,6 +94,7 @@ from routes.auth.guard import require_session
 from utils.database import get_kbot_connection, COMMON_DB
 
 from . import forexe_bp, partner_links
+from .prelucrare_helpers import fara_receptii_sterse
 
 logger = logging.getLogger(__name__)
 
@@ -300,12 +301,15 @@ _SQL_REC_ANT = (
     " WHERE H.CodAngajament = %s "
     "   AND COALESCE(H.Sters, 0) = 0 "
     "   AND DATE(R.Data) <= %s "
+    # 07.11.2026 (F22): a reception deleted on or before DT no longer counts (the lines of a
+    # deleted reception stay in the base; the deletion row has none to cancel them).
+    "   AND " + fara_receptii_sterse("H", "%s") + " "
     " GROUP BY R.CodIndicator"
 )
 
 
 def incarca_dic_receptii(cursor, cod: str, dt: date) -> dict:
-    cursor.execute(_SQL_REC_ANT, (cod, dt))
+    cursor.execute(_SQL_REC_ANT, (cod, dt, dt))
     return {_txt(r["CodIndicator"]): _num(r["Receptii"]) for r in cursor.fetchall()}
 
 

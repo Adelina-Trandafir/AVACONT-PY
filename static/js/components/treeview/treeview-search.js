@@ -125,7 +125,7 @@ export const treeViewSearchMixin = {
     }, policy ? this.options.searchDelay : 300);
   },
 
-  updateResults(results, query, { preserveExpanded = false } = {}) {
+  updateResults(results, query, { preserveExpanded = false, render = true } = {}) {
     const expanded = preserveExpanded ? new Set(this.expandedNodes) : null;
     const normalizeNodes = (nodes) => {
       return nodes.map((node) => {
@@ -145,7 +145,7 @@ export const treeViewSearchMixin = {
     this.results = normalizeNodes(results || []);
     this.highlightedIndex = -1;
 
-    if (!this.isVisible) return;
+    if (!render || !this.isVisible) return;
 
     if (query && this.options.expandOnSearch) {
       this.expandAllNodes(this.results);
