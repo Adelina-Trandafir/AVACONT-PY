@@ -1,4 +1,4 @@
-"""SLICE-VC06-43: preview and permanent deletion of one standalone consumption bon."""
+"""SLICE-ME01-31: preview and permanent deletion of one standalone consumption bon."""
 import re
 from functools import partial
 
