@@ -31,3 +31,7 @@
 .confirm-box--pick footer { justify-content: flex-start; }
 .confirm-box--message footer { justify-content: flex-end; }
 .confirm-box--message footer .confirm-box__action { margin-right: auto; }
+
+/* supplierBox (VC16-03, js/vercon/supplier-change.js): a wider box whose supplier list may drop below the footer */
+.confirm-box--supplier { width: min(520px, calc(92 * var(--application-vw, 1vw))); overflow: visible; }
+.confirm-box--supplier .confirm-box__field > div { margin-top: 6px; }

@@ -2,7 +2,7 @@
 // the question sits in the middle. «No» / «Renunta» is on the left, «Yes» / «OK» on the right.
 // `warning: true` paints the box as a serious warning (red header). Escape and the backdrop answer No. Usage: if (!await confirmBox('Intrebare?', { title, yes, no })) return;
 const styledDocuments = new WeakSet();
-function ensureStyle(doc = document) {
+export function ensureStyle(doc = document) {
   if (styledDocuments.has(doc)) return; styledDocuments.add(doc);
   const k_link = doc.createElement('link'); k_link.rel = 'stylesheet'; k_link.href = '/static/css/confirm-box.css';
   doc.head.append(k_link);

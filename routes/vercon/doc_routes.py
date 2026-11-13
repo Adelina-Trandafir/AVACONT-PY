@@ -22,7 +22,7 @@ from flask import g, request
 from . import depreciation_read, documents, lista, mf, oi, protocol, stock_routes, report_routes, receipt_number, receipt_choices, receipt_tree, receipt_context, receipt_routes, receipt_distribution, invoices, efactura_queue, supplier_merge, supplier_lookup
 from .capabilities import FormUnavailable
 from .nomenclatoare import NomError
-from . import document_order, food_list_portions, invoice_twins, number_change, migration_links, oi_context, oi_register_repair, efactura_association, efactura_receipts, efactura_visibility
+from . import document_order, food_list_portions, invoice_twins, number_change, supplier_change, migration_links, oi_context, oi_register_repair, efactura_association, efactura_receipts, efactura_visibility
 
 RIGHT = {'nir': 'receptie', 'storno': 'storno', 'bc': 'consum', 'br': 'retur', 'bp': 'oi_predare', 'bt': 'oi_transfer', 'bs': 'oi_casare', 'lista': 'alimente'}
 FORM_OF = {'lista': 'lista_alimente'}   # the menu key of a family whose name differs
@@ -80,7 +80,7 @@ def register(bp, guard, scoped, open_db):
             raise NomError('FAMILY_UNKNOWN', 'Tipul de document nu există.', 404)
         return name
 
-    def build(cursor, vctx, family, write):
+    def build(cursor, vctx, family, write, closed_ok=False):
         """The verified facts every statement uses: the ids come from the server-resolved context, never from the page."""
         if family in ('nir', 'storno'):
             from . import supplier_identity
@@ -91,7 +91,8 @@ def register(bp, guard, scoped, open_db):
         sel = vctx['selection']
         exercise = protocol.exercise_of(cursor, sel['subunit'], sel['gestiune'], gest['type'], sel['year'])
         if write:
-            protocol.ensure_open(exercise)
+            if not closed_ok:   # VC16-03: only «Modifica furnizor» writes in a closed exercise
+                protocol.ensure_open(exercise)
             cursor.execute('SELECT GestiuneId FROM VC_Gestiuni WHERE SubunitId=%s AND GestiuneId=%s FOR UPDATE',
                            (sel['subunit'], sel['gestiune']))
             cursor.fetchone()
@@ -506,6 +507,24 @@ def register(bp, guard, scoped, open_db):
             if key and replay is None:
                 protocol.remember(cursor, ctx, key, fp, result)
             doc = read_document(cursor, ctx, family, doc_id)
+        return {'result': result, 'document': doc}
+
+    @bp.post('/api/vercon/doc/nir/<int:doc_id>/supplier')
+    @guard('read')
+    def doc_supplier_change(doc_id):
+        """VC16-03: only the supplier of a saved NIR, in ANY period (also in a closed exercise)."""
+        data = body()
+        _need_write('nir')
+        vctx = scoped(RIGHT['nir'], data)
+        with session(True) as cursor:
+            ctx, _ = build(cursor, vctx, 'nir', True, closed_ok=True)
+            key = str(data.get('request_key') or '')[:64]
+            fp = protocol.fingerprint('supplier', doc_id, data.get('version'), data.get('cf'))
+            replay = protocol.replayed(cursor, ctx, key, fp) if key else None
+            result = replay if replay is not None else supplier_change.change(cursor, repo_of(cursor, ctx), ctx, doc_id, data, request_id())
+            if key and replay is None:
+                protocol.remember(cursor, ctx, key, fp, result)
+            doc = read_document(cursor, ctx, 'nir', doc_id)
         return {'result': result, 'document': doc}
 
     @bp.post('/api/vercon/doc/<family>/<int:doc_id>/cancel')

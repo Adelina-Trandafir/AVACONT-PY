@@ -16,6 +16,7 @@ from .bank_targets import reviewed_target, ensure_payment_row
 SOURCE_FIELDS = ('IDFXE IDFXH IDOP CodAI DataBanca DataDoc NrDoc Referinta ReferintaDest '
                  'platitor_nume platitor_cui platitor_iban suma_debit suma_credit Explicatii').split()
 SOURCE_SELECT = ','.join('e.`' + field + '`' for field in SOURCE_FIELDS)
+CNP_CLAUSE = "e.platitor_cui REGEXP '^[0-9]{13}$'"
 
 
 def fingerprint(row):
@@ -49,7 +50,9 @@ def available(repo, args):
     require(len(search) <= 255, 'FILTER', 'Textul căutat este prea lung.', 400)
     # SLICE-AD21-01: a movement stays listed while its associated payments do not cover it (after a
     # single allocation was deleted the difference comes back as "unassociated").
-    clauses = ['COALESCE(s.asociat,0)<e.suma_credit', 'e.suma_credit>0', 'COALESCE(e.suma_debit,0)=0']
+    # SLICE-AD21-02: only payers identified by a personal number (CNP, exactly 13 digits).
+    clauses = ['COALESCE(s.asociat,0)<e.suma_credit', 'e.suma_credit>0', 'COALESCE(e.suma_debit,0)=0',
+               CNP_CLAUSE]
     params = []
     period = args.get('period', '')
     if period:
@@ -97,7 +100,7 @@ def available_periods(repo):
                      'FROM FX_Extrase e JOIN FX_Extrase_H h ON h.IDEXH=e.IDFXH '
                      'JOIN FX_Extrase_F f ON f.IDEXF=h.IDEXF '
                      'WHERE f.DataExtras IS NOT NULL AND YEAR(f.DataExtras)>0 AND MONTH(f.DataExtras) BETWEEN 1 AND 12 '
-                     'AND e.suma_credit>0 AND COALESCE(e.suma_debit,0)=0 '
+                     'AND e.suma_credit>0 AND COALESCE(e.suma_debit,0)=0 AND ' + CNP_CLAUSE + ' '
                      'ORDER BY year DESC, month DESC')
     return {'periods': [{'year': int(row['year']), 'month': int(row['month']),
                          'value': f"{row['year']:04d}-{row['month']:02d}"} for row in rows]}

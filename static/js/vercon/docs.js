@@ -33,8 +33,9 @@ import { receiptProductEntry, mfColumns, mfMonthly } from './receipt-product-ent
 import { efacturaIntake } from './efactura-intake.js';
 import { efacturaLineDialog } from './efactura-line-dialog.js';
 import { efacturaMenu, receiptEfacturaChanges } from './efactura-actions.js';
-import { invoiceTwins } from './invoice-twins.js';
+import { invoiceTwins, twinText } from './invoice-twins.js';
 import { changeDocumentNumber } from './number-change.js';
+import { changeDocumentSupplier } from './supplier-change.js';
 import { showReceiptEfactura } from './efactura-view.js';
 import { headerFit } from './header-fit.js';
 
@@ -190,7 +191,7 @@ export function mountDocuments(host, opts) {
       console.error('[VERCON] Receipt product catalog missing from response', { path: url('/lookups'), fields: Object.keys(lookups || {}) });
       throw new Error('Serverul nu a trimis lista produselor pentru recepție. Documentul nu poate fi încărcat.');
     }
-    treeDirty = true; Object.assign(state, { docs: list.documents || [], canWrite: list.can_write && !list.closed, closed: list.closed, zec: list.zec, lookups });
+    treeDirty = true; Object.assign(state, { docs: list.documents || [], canWrite: list.can_write && !list.closed, canChangeSupplier: !!list.can_write, closed: list.closed, zec: list.zec, lookups });
     side?.configureCache(lookups.warehouse_statement_cache);
     if (config.source) state.sources = (await opts.api(url('/sources'))).documents;
   }
@@ -845,6 +846,7 @@ export function mountDocuments(host, opts) {
         ...efactura,
         { icon: '✎', label: 'Modifică', rule: efactura.length > 0, disabled: !state.canWrite || doc.annulled, run: () => run(edit).catch(report) },
         ...(doc.number_change ? [{ icon: '#', label: 'Modifică număr', disabled: !state.canWrite || state.busy, run: () => run(changeNumber).catch(report) }] : []),   // VC16-02: only BC / BP / BT / BS of the current month
+        ...(family === 'nir' ? [{ icon: '🏢', label: 'Modifică furnizor', disabled: !state.canChangeSupplier || state.busy || doc.annulled || doc.has_efactura, run: () => run(changeSupplier).catch(report) }] : []),   // VC16-03: any period, also a closed exercise
         { icon: '◉', label: 'Previzualizează', run: () => run(preview).catch(report) }, { icon: '◷', label: 'Istoric', run: () => run(history).catch(report) }, { icon: '×', label: 'Anulează', rule: true, disabled: !state.canWrite || doc.annulled || doc.order_locked, run: () => run(cancel).catch(report) }], { align: 'right' });
     } }, treeUi);
     paintTreeAdd();
@@ -1066,6 +1068,16 @@ export function mountDocuments(host, opts) {
     const saved = await changeDocumentNumber({ doc, title: config.title, key, post: (number, version, request_key) => json('POST', `/${doc.id}/number`, { number, version, request_key }) });
     if (abort.signal.aborted || !saved) return;
     state.doc = saved; await refresh(); if (abort.signal.aborted) return; paint(); say(`Numărul a fost modificat: ${saved.number}.`);
+  }
+  async function changeSupplier() {   // VC16-03: only the supplier of a saved NIR, in any period (the right of the operation is enough, the closed exercise is not)
+    const doc = state.doc; if (!doc || !state.canChangeSupplier || doc.annulled || doc.has_efactura || state.busy) return;
+    if (editing()) { say('Salvați sau renunțați la modificările documentului înainte de a schimba furnizorul.', true); return; }
+    const saved = await changeDocumentSupplier({ doc: { ...doc, number: numberText(doc) }, title: config.title, suppliers: state.lookups?.partners || [], key,
+      post: (cf, version, request_key) => json('POST', `/${doc.id}/supplier`, { cf, version, request_key }) });
+    if (abort.signal.aborted || !saved) return;
+    state.doc = saved.document; await refresh(); if (abort.signal.aborted) return; paint();
+    say(`Furnizorul a fost modificat: ${saved.result.supplier.name}.`);
+    const twin = twinText(saved.document.header.NrFact, saved.result.twins || []); if (twin) showMessage(status, twin, 'warning');   // VC14-05 warning, never a block
   }
   async function history() { const doc = state.doc; if (doc) await showDocumentHistory({ api: opts.api, url: url(`/${doc.id}/history`), title: `Istoric • ${config.title} nr. ${doc.number}`, owner: dialogs, isCurrent: () => !abort.signal.aborted && state.doc === doc }); }
   async function preview() {
