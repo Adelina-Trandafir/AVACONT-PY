@@ -438,6 +438,19 @@ def _c_ddf_antete_repara(conn, db, param):
     return repair(conn, db, param, _block)
 
 
+def _c_extrase_lipsa(conn, db):
+    """Read only: headers and operations the XML of FX_Extrase_F holds but FX_Extrase_H / FX_Extrase do not (routes/admin_cli/extrase_lipsa.py)."""
+    from routes.admin_cli.extrase_lipsa import check
+    return check(conn, db, _block)
+
+
+def _c_extrase_lipsa_repara(conn, db):
+    """WRITES: adds the missing headers and operations under their own FX_Extrase_F row (routes/admin_cli/extrase_lipsa.py);
+    the button «Repara» of KBotAdmin runs it after the check."""
+    from routes.admin_cli.extrase_lipsa import repair
+    return repair(conn, db, _block)
+
+
 def _c_receptii_lanturi(conn, db):
     """Read only: reception chains that do not close, sorted by cause (routes/admin_cli/receptii_lanturi.py)."""
     from routes.admin_cli.receptii_lanturi import check
@@ -534,6 +547,12 @@ COMMANDS = {
                           "aceeasi data si aceeasi suma ca o revizie a antetului principal se sterg (rezervarile lor, unice, trec pe revizia ramasa), "
                           "celelalte se muta sub antetul spre care arata angajamentul; antetele ramase goale se sterg. SCRIE in baza aleasa, intr-o singura "
                           "tranzactie, cu Jurnal. Refuza tot ce nu e clar. Se porneste din butonul «Repara» de dupa «Explica».", True, _c_ddf_antete_repara),
+    "extrase_lipsa": ("Verificare extrase lipsa", "Reciteste XML-ul din FX_Extrase_F si semnaleaza antetele (FX_Extrase_H) si operatiunile "
+                      "(FX_Extrase) pe care importul trebuia sa le scrie si nu le-a scris. Doar citire; cere o singura baza.",
+                      False, _c_extrase_lipsa),
+    "extrase_lipsa_repara": ("Repara extrasele lipsa", "Scrie antetele si operatiunile care lipsesc, sub fisierul din care vin, cu aceleasi reguli "
+                             "ca importul. Nu atinge FX_Extrase_F si nici ce exista deja. SCRIE in baza aleasa, intr-o singura tranzactie, cu "
+                             "Jurnal. Se porneste din butonul «Repara» de dupa verificare.", True, _c_extrase_lipsa_repara),
     "receptii_lanturi": ("Verificare lanturi de receptii", "Semnaleaza receptiile al caror ultim instantaneu nu are valoarea receptiei si le "
                          "desparte pe cauze: instantaneu pe alta receptie, receptie rescrisa de gemena din aceeasi zi, alt caz. Doar citire; cere o singura baza.",
                          False, _c_receptii_lanturi),
@@ -587,7 +606,7 @@ COMMAND_PARAMS = {
 
 # Commands restricted to one selected database (including database-wide VERCON checks).
 SINGLE_DB_COMMANDS = {"oi_semne_repara", "storno_preturi", "storno_preturi_repara", "ddf_antete", "ddf_antete_explica", "ddf_antete_repara",
-                     "receptii_lanturi", "receptii_lanturi_repara", "vercon_golire", "vercon_arhiva_anulate", "avacont_golire", "clasificatii_dubluri_repara", "angajament_analiza", "angajament_stergere",
+                     "extrase_lipsa", "extrase_lipsa_repara", "receptii_lanturi", "receptii_lanturi_repara", "vercon_golire", "vercon_arhiva_anulate", "avacont_golire", "clasificatii_dubluri_repara", "angajament_analiza", "angajament_stergere",
                      vercon_bc_delete.PREVIEW, vercon_bc_delete.DELETE}
 
 

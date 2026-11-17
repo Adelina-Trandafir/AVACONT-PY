@@ -272,31 +272,8 @@ def _numarsub_column(cursor, ctx):
     return ctx['_numarsub']
 
 
-def _sub_number(raw, errors):
-    """The sub-number of a NIR number, in hundredths (707,1 = 10; 707,01 = 1). 0 = none; at most 2 digits."""
-    if raw in (None, '', 0, '0'):
-        return 0
-    value = _int(raw)
-    if value is None or not 0 <= value <= 99:
-        errors['h.Numar'] = 'Sub-numărul poate avea cel mult 2 cifre (1-99 sutimi).'
-        return 0
-    return value
-
-
 def _sub_text(sub):
     return (',%d' % (sub // 10) if sub % 10 == 0 else ',%02d' % sub) if sub else ''
-
-
-def _nir_number_taken(cursor, ctx, number, storno, exclude=None, sub=0):
-    sql = 'SELECT 1 FROM VC_NIR WHERE SubunitId=%s AND GestiuneId=%s AND ExercitiuId=%s AND Numar=%s AND COALESCE(Storno,0)=%s AND Anulat=0'
-    params = list(_scope(ctx)) + [-number if storno else number, 1 if storno else 0]
-    if _numarsub_column(cursor, ctx):
-        sql += ' AND COALESCE(NumarSub,0)=%s'   # 707 and 707,1 are two different numbers
-        params.append(sub)
-    if exclude:
-        sql += ' AND IdIntrare<>%s'
-        params.append(exclude)
-    return bool(_one(cursor, sql + ' LIMIT 1', params))
 
 
 def _bon_number_taken(cursor, ctx, family, number, exclude=None, account=None):
@@ -318,36 +295,26 @@ def _bon_number_taken(cursor, ctx, family, number, exclude=None, account=None):
 
 
 def _kind(family):
-    return {'nir': 'NIR', 'storno': 'STORNO', 'bc': 'BC', 'br': 'BR'}[family]
+    return {'bc': 'BC', 'br': 'BR'}[family]
 
 
-def _assign_number(cursor, ctx, family, manual, errors, exclude=None, sub=0, account=None):
-    """(number, text). Automatic when `manual` is empty; a manual number only when free. For NIR/storno the number is the
-    integer stored in NIR.Numar (a storno stores it negative); for the bons it is the text stored in NumarBC (bon_number: BC 13, BX 13).
-    `account` = the account of a BC: with per-account numbering (consumption_numbering) it picks the counter and the scope."""
-    bon = family in ('bc', 'br')
+def _assign_number(cursor, ctx, family, manual, errors, exclude=None, account=None):
+    """BC/BR numbering. NIR/FCS use receipt_number exclusively."""
     scoped = account if family == 'bc' and account is not None and consumption_numbering.per_account(cursor, ctx) else None
     kind = consumption_numbering.kind(scoped) if family == 'bc' else _kind(family)
     if manual in (None, ''):
-        if sub:
-            errors['h.Numar'] = 'Sub-numărul se poate folosi numai împreună cu un număr.'
-            return None, None
-        if family in ('nir', 'storno'):
-            return protocol.next_number(cursor, ctx, _kind(family), lambda n: _nir_number_taken(cursor, ctx, n, family == 'storno', exclude)), None
         number = protocol.next_number(cursor, ctx, kind, lambda n: _bon_number_taken(cursor, ctx, family, n, exclude, scoped))
         return number, bon_number.text(family, number)
     number = _int(manual)
     if number is None or number < 1:
         errors['h.Numar'] = 'Numărul trebuie să fie un întreg pozitiv.'
         return None, None
-    taken = _nir_number_taken(cursor, ctx, number, family == 'storno', exclude, sub) if family in ('nir', 'storno') \
-        else _bon_number_taken(cursor, ctx, family, number, exclude, scoped)
+    taken = _bon_number_taken(cursor, ctx, family, number, exclude, scoped)
     if taken:
-        errors['h.Numar'] = 'Numărul %s este deja folosit.' % ((bon_number.text(family, number) if bon else str(number)) + _sub_text(sub))
+        errors['h.Numar'] = 'Numărul %s este deja folosit.' % bon_number.text(family, number)
         return None, None
-    if not sub:
-        protocol.raise_counter(cursor, ctx, kind, number)   # a sub-number sits between two numbers: it moves nothing
-    return number, (bon_number.text(family, number) if bon else None)
+    protocol.raise_counter(cursor, ctx, kind, number)
+    return number, bon_number.text(family, number)
 
 
 # ---- guards shared by edit and cancel --------------------------------------------------------------------------------
@@ -513,9 +480,7 @@ def create_storno(cursor, repo, ctx, exercise, body, request_key, request_id):
     _fail(errors)
     lines = _clean_stornolines(cursor, ctx, source['IdIntrare'], body.get('lines'), on=cols['Data'])
     from . import receipt_number
-    sub = _sub_number(header.get('NumarSub'), errors)
-    _fail(errors)
-    number, sub = receipt_number.assign_pair(cursor, ctx, header.get('Numar'), sub, cols['Data'])
+    number, sub = receipt_number.assign_pair(cursor, ctx, header.get('Numar'), header.get('NumarSub'), cols['Data'])
     _fail(errors)
     total = numeric.to_stored(total_of(lines, ctx['scale']), ctx['scale'])
     values = {**cols, 'Valoare': total, 'Numar': -number}
@@ -550,13 +515,9 @@ def edit_storno(cursor, repo, ctx, exercise, doc_id, body, request_id):
             errors['h.IdComisie'] = 'Valoarea aleasă nu există în această gestiune.'
     _fail(errors)
     lines = _clean_stornolines(cursor, ctx, source['IdIntrare'], body.get('lines'), exclude=doc_id, on=cols['Data'])
-    old_day = before['Data'].date() if hasattr(before['Data'], 'date') else before['Data']
-    if old_day and cols['Data'].year != old_day.year:
-        errors['h.Data'] = 'Data FCS nu poate muta documentul în altă serie anuală.'
     from . import receipt_number
-    sub = _sub_number(header.get('NumarSub', before.get('NumarSub', 0)), errors)
-    _fail(errors)
-    number, sub = receipt_number.assign_pair(cursor, ctx, header.get('Numar') or abs(before['Numar'] or 0), sub, cols['Data'], doc_id)
+    wanted = header.get('Numar') if header.get('Numar') not in (None, '') else abs(before['Numar'] or 0)
+    number, sub = receipt_number.assign_pair(cursor, ctx, wanted, header.get('NumarSub', before.get('NumarSub', 0)), cols['Data'], doc_id)
     _fail(errors)
     cols['Numar'] = -number
     if _has_numarsub(cursor):

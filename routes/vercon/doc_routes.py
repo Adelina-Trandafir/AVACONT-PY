@@ -8,7 +8,7 @@
     GET  /api/vercon/stock/available?date=&products=      stock of the variants on a date (informative; the binding check runs on save)
     POST /api/vercon/doc/<family>                         create   {header, lines, source?, request_key}
     PUT  /api/vercon/doc/<family>/<id>                    edit     {header, lines, version}
-    POST /api/vercon/doc/<family>/<id>/number             VC16-02  {number, version}  bc | bp | bt | bs: only the number, current month, in the order of the dates
+    POST /api/vercon/doc/<family>/<id>/number             {number, version}  nir: existing receipt rules; bc | bp | bt | bs: current month and date order
     POST /api/vercon/doc/<family>/<id>/cancel             cancel   {reason, version}  (the document stays, marked cancelled)
 
 family = nir | storno | bc | br. A write needs the family's VR right, the CURRENT lock token, an open period and the
@@ -22,7 +22,7 @@ from flask import g, request
 from . import depreciation_read, documents, lista, mf, oi, protocol, stock_routes, report_routes, receipt_number, receipt_choices, receipt_tree, receipt_context, receipt_routes, receipt_distribution, invoices, efactura_queue, supplier_merge, supplier_lookup
 from .capabilities import FormUnavailable
 from .nomenclatoare import NomError
-from . import document_order, food_list_portions, invoice_twins, number_change, supplier_change, migration_links, oi_context, oi_register_repair, efactura_association, efactura_receipts, efactura_visibility
+from . import document_order, food_list_portions, invoice_twins, number_change, receipt_number_change, supplier_change, migration_links, oi_context, oi_register_repair, efactura_association, efactura_receipts, efactura_visibility
 
 RIGHT = {'nir': 'receptie', 'storno': 'storno', 'bc': 'consum', 'br': 'retur', 'bp': 'oi_predare', 'bt': 'oi_transfer', 'bs': 'oi_casare', 'lista': 'alimente'}
 FORM_OF = {'lista': 'lista_alimente'}   # the menu key of a family whose name differs
@@ -216,10 +216,7 @@ def register(bp, guard, scoped, open_db):
             if family in oi.FAMILIES_OI:
                 from .oi_number import check
                 return check(cursor, ctx, family, request.args.get('number'), exclude)
-            if family == 'nir' and request.args.get('initial') != '1':
-                from .nir_number import check
-                return check(cursor, ctx, request.args.get('number'), exclude, documents._int(request.args.get('sub')) or 0, request.args.get('date'))
-            return receipt_number.check(cursor, ctx, request.args.get('number'), exclude, documents._int(request.args.get('sub')) or 0, request.args.get('date'), insert=family == 'storno')
+            return receipt_number.check(cursor, ctx, request.args.get('number'), exclude, request.args.get('sub'), request.args.get('date'))
 
     @bp.get('/api/vercon/doc/<family>/invoice-twins')
     @guard('read')
@@ -492,8 +489,8 @@ def register(bp, guard, scoped, open_db):
     @bp.post('/api/vercon/doc/<family>/<int:doc_id>/number')
     @guard('read')
     def doc_number_change(family, doc_id):
-        """VC16-02: only the number of a BC / BP / BT / BS of the current month, and only keeping the numbers in the order of the dates."""
-        if family not in number_change.FAMILIES:
+        """Change only the number; NIR keeps its receipt rules, bons keep their current-month rules."""
+        if family not in ('nir', *number_change.FAMILIES):
             raise NomError('FAMILY_UNKNOWN', 'Numărul acestui document nu se poate modifica.', 404)
         data = body()
         _need_write(family)
@@ -503,7 +500,12 @@ def register(bp, guard, scoped, open_db):
             key = str(data.get('request_key') or '')[:64]
             fp = protocol.fingerprint('number', family, doc_id, data.get('version'), data.get('number'))
             replay = protocol.replayed(cursor, ctx, key, fp) if key else None
-            result = replay if replay is not None else number_change.change(cursor, repo_of(cursor, ctx), ctx, family, doc_id, data, request_id())
+            if replay is not None:
+                result = replay
+            elif family == 'nir':
+                result = receipt_number_change.change(cursor, repo_of(cursor, ctx), ctx, doc_id, data, request_id())
+            else:
+                result = number_change.change(cursor, repo_of(cursor, ctx), ctx, family, doc_id, data, request_id())
             if key and replay is None:
                 protocol.remember(cursor, ctx, key, fp, result)
             doc = read_document(cursor, ctx, family, doc_id)
