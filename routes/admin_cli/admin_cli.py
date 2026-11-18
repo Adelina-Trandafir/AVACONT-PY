@@ -397,6 +397,26 @@ def _c_adechit_copil(conn, db, param):
     return profile(conn, db, param, _block)
 
 
+def _c_adechit_plata_lista(conn, db, param):
+    """ADECHIT, read only: the payments of ONE child (CNP or ID) that could be moved; KBotAdmin turns them into a choice list
+    (routes/admin_cli/adechit_muta_plata.py)."""
+    from routes.admin_cli.adechit_muta_plata import list_payments
+    return list_payments(conn, db, param, _block)
+
+
+def _c_adechit_plata_analiza(conn, db, param):
+    """ADECHIT, read only: the picture of moving ONE payment to another child (routes/admin_cli/adechit_muta_plata.py)."""
+    from routes.admin_cli.adechit_muta_plata import analyse
+    return analyse(conn, db, param, _block)
+
+
+def _c_adechit_plata_muta(conn, db, param):
+    """ADECHIT, WRITES: moves ONE whole payment to another child of the same subunit and month, rebuilding the saved
+    monthly statements of a closed month (routes/admin_cli/adechit_muta_plata.py)."""
+    from routes.admin_cli.adechit_muta_plata import move
+    return move(conn, db, param, _block)
+
+
 def _c_oi_semne(conn, db):
     """VERCON: register rows whose quantity and value have different signs, per gestiune (routes/admin_cli/vercon_profile.py)."""
     from routes.admin_cli.vercon_profile import sign_check
@@ -530,6 +550,17 @@ COMMANDS = {
                       "(prezenta si contract), situatia lunara, platile si incasarile, chitantele, alte documente, retururile, compensarile si "
                       "extrasele bancare asociate - tot ce face referinta la IDP-ul lui. Doar citire; cere o baza anume si CNP-ul.",
                       False, _c_adechit_copil),
+    "adechit_plata_lista": ("Mutare plata intre copii", "Muta o plata (incasare cu chitanta sau alta plata) de la un copil la altul din aceeasi subunitate "
+                            "si luna, cu plata intreaga. Pas 1: scrii copilul de la care pleaca plata si copilul care o primeste (CNP sau ID); se arata platile "
+                            "primului. Pas 2: alegi plata si se arata ce s-ar schimba. Pas 3: butonul «Muta plata» (scrie, cere confirmare). Cere o baza anume.",
+                            False, _c_adechit_plata_lista),
+    "adechit_plata_analiza": ("Mutare plata intre copii - analiza", "Ce s-ar schimba daca o plata (incasare cu chitanta sau alta plata) ar trece "
+                              "de la un copil la altul din aceeasi subunitate si luna: copiii, platitorul, documentele si situatiile salvate de refacut, "
+                              "sau motivele pentru care nu se poate. Doar citire; cere o baza anume, IDPL-ul platii si CNP-ul sau ID-ul copilului tinta.",
+                              False, _c_adechit_plata_analiza),
+    "adechit_plata_muta": ("Mutare plata intre copii", "Trece plata intreaga pe alt copil (aceeasi subunitate si luna): chitanta sau documentul raman "
+                           "neschimbate; daca luna e inchisa, situatiile salvate (SS_Buget) ale ambilor copii se refac cu aceleasi reguli ca in aplicatie. "
+                           "SCRIE in baza aleasa, intr-o singura tranzactie, cu Jurnal. Ruleaza intai analiza.", True, _c_adechit_plata_muta),
     "oi_semne": ("Semne gresite registru OI", "Randurile din registrul OI (VC_OI_Produse) la care cantitatea si valoarea au semne diferite, "
                  "pe gestiune. Doar citire; merge si pe toate bazele.", False, _c_oi_semne),
     "oi_semne_repara": ("Repara semne registru OI", "Pune valoarea negativa pe randurile din registrul OI care au cantitatea negativa si valoarea "
@@ -592,6 +623,9 @@ COMMAND_PARAMS = {
     "fisa_angajament": "Cod angajament",
     "profil_produs": "IdProdus",
     "adechit_copil": "CNP copil",
+    "adechit_plata_lista": "CNP sau ID copil sursa",
+    "adechit_plata_analiza": "IDPL plata;CNP sau ID copil tinta",
+    "adechit_plata_muta": "IDPL plata;CNP sau ID copil tinta",
     "ddf_antete_explica": "Cod angajament",
     "ddf_antete_repara": "Cod angajament",
     "receptii_lanturi_repara": "Cod angajament",
@@ -605,7 +639,7 @@ COMMAND_PARAMS = {
 }
 
 # Commands restricted to one selected database (including database-wide VERCON checks).
-SINGLE_DB_COMMANDS = {"oi_semne_repara", "storno_preturi", "storno_preturi_repara", "ddf_antete", "ddf_antete_explica", "ddf_antete_repara",
+SINGLE_DB_COMMANDS = {"adechit_plata_lista", "adechit_plata_analiza", "adechit_plata_muta", "oi_semne_repara", "storno_preturi", "storno_preturi_repara", "ddf_antete", "ddf_antete_explica", "ddf_antete_repara",
                      "extrase_lipsa", "extrase_lipsa_repara", "receptii_lanturi", "receptii_lanturi_repara", "vercon_golire", "vercon_arhiva_anulate", "avacont_golire", "clasificatii_dubluri_repara", "angajament_analiza", "angajament_stergere",
                      vercon_bc_delete.PREVIEW, vercon_bc_delete.DELETE}
 
