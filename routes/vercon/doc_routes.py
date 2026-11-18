@@ -242,8 +242,8 @@ def register(bp, guard, scoped, open_db):
                 from .storno_stock import sources
                 on = protocol.to_date(request.args.get('date') or bucharest_today().isoformat(), 'Data FCS')
                 rows = sources(cursor, ctx, on, documents._int(request.args.get('exclude')))
-            else:
-                rows = documents.list_documents(cursor, ctx, 'bc')
+            else:   # VC20-02: only the bons that still have something to return (and are not on a food list)
+                rows = documents.return_sources(cursor, ctx, documents._int(request.args.get('exclude')))
         return {'documents': [r for r in rows if not r['annulled']]}
 
     @bp.get('/api/vercon/doc/<family>/eligible')

@@ -686,6 +686,24 @@ def return_eligible(cursor, ctx, bc_id, exclude=None):
              'left': _money(Decimal(r['q']) - done.get(r['IdProdus'], 0), scale), 'PUTVA': _money(r['putva'], scale)} for r in rows]
 
 
+def return_sources(cursor, ctx, exclude=None):
+    """SLICE-VC20-02: the consumption bons a return can still be made from: not annulled, not tied to a food list (ALIMENTE), and with at
+    least one product that has quantity left to return. `exclude` = the return being edited (its own quantities do not count as returned)."""
+    s, g, e = _scope(ctx)
+    cursor.execute(
+        'SELECT o.IdBonConsum AS id FROM VC_Iesiri o JOIN VC_Iesiri_H h ON h.SubunitId=o.SubunitId AND h.GestiuneId=o.GestiuneId '
+        'AND h.ExercitiuId=o.ExercitiuId AND h.IdBonConsum=o.IdBonConsum '
+        'WHERE o.SubunitId=%s AND o.GestiuneId=%s AND o.ExercitiuId=%s AND COALESCE(h.Retur,0)=0 AND h.Anulat=0 '
+        'GROUP BY o.SubunitId, o.GestiuneId, o.ExercitiuId, o.IdBonConsum, o.IdProdus '
+        'HAVING SUM(o.Cant) > COALESCE((SELECT SUM(x.Cant) FROM VC_IesiriRetur x JOIN VC_Iesiri_H r ON r.SubunitId=x.SubunitId '
+        'AND r.GestiuneId=x.GestiuneId AND r.ExercitiuId=x.ExercitiuId AND r.IdBonConsum=x.IdBonConsum '
+        'WHERE x.SubunitId=o.SubunitId AND x.GestiuneId=o.GestiuneId AND x.ExercitiuId=o.ExercitiuId AND x.IdProdus=o.IdProdus '
+        'AND r.IdRetur=o.IdBonConsum AND COALESCE(r.Retur,0)=1 AND r.Anulat=0 AND r.IdBonConsum<>%s),0)',
+        (s, g, e, exclude or 0))
+    open_ids = {row['id'] for row in cursor.fetchall()}
+    return [row for row in list_documents(cursor, ctx, 'bc') if row['id'] in open_ids and not row['linked'] and not row['annulled']]
+
+
 def _source_bc(repo, source_id):
     rows = repo.select('VC_Iesiri_H', {'IdBonConsum': source_id}) if source_id is not None else []
     if not rows or rows[0]['Anulat'] or bool(rows[0].get('Retur') or 0):

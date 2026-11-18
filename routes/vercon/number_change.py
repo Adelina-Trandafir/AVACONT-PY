@@ -18,6 +18,7 @@ from .nomenclatoare import NomError
 
 TABLES = {   # family -> (table, document key, date column, number column)
     'bc': ('VC_Iesiri_H', 'IdBonConsum', 'DataBC', 'NumarBC'),
+    'br': ('VC_Iesiri_H', 'IdBonConsum', 'DataBC', 'NumarBC'),   # VC20-02: the return bon (BX) is a row of VC_Iesiri_H with Retur=1
     'bp': ('VC_OI_Predare', 'IDBP', 'DATABP', 'NRBP'),
     'bt': ('VC_OI_Transfer', 'IDBT', 'DATABT', 'NRBT'),
     'bs': ('VC_OI_Casare', 'IDBC', 'DATABC', 'NRBC'),
@@ -45,9 +46,9 @@ def _series(cursor, ctx, family, account):
     """[(id, number, day)] of the live documents of the series; the unreadable numbers (another kind) are left out."""
     from .documents import _all, _scope
     table, key, day, number = TABLES[family]
-    if family == 'bc':
+    if family in ('bc', 'br'):
         sql = ('SELECT {k} AS id, DATE({d}) AS day, {n} AS number FROM {t} WHERE SubunitId=%s AND GestiuneId=%s AND ExercitiuId=%s '
-               'AND Anulat=0 AND COALESCE(Retur,0)=0').format(k=key, d=day, n=number, t=table)
+               'AND Anulat=0 AND COALESCE(Retur,0)={r}').format(k=key, d=day, n=number, t=table, r=1 if family == 'br' else 0)
         params = list(_scope(ctx))
         if account is not None:
             sql += ' AND IdMasina=%s'
@@ -100,9 +101,9 @@ def annotate(cursor, ctx, family, rows):
 def change(cursor, repo, ctx, family, doc_id, body, request_id):
     from .documents import _int
     table, key, _, column = TABLES[family]
-    if family == 'bc':
+    if family in ('bc', 'br'):
         from .documents import _load_for_write
-        _, _, before = _load_for_write(repo, ctx, 'bc', doc_id, body.get('version'))
+        _, _, before = _load_for_write(repo, ctx, family, doc_id, body.get('version'))
         old_text, account, bon_id = before['NumarBC'], before['IdMasina'], None
     else:
         from . import oi
@@ -135,7 +136,7 @@ def change(cursor, repo, ctx, family, doc_id, body, request_id):
             day.strftime('%d.%m.%Y'), _range_text(low, high))
         raise NomError('NUMBER_CHRONOLOGY', message, 422, {'number': message})
     text = bon_number.text(family, number)
-    if family == 'bc':
+    if family in ('bc', 'br'):
         if repo.update(table, {column: text}, {key: doc_id, 'Version': before['Version']}, bump_version=True) != 1:
             raise NomError('CONFLICT', 'Documentul a fost modificat de altcineva. Reîncărcați documentul.', 409)
     else:
@@ -144,6 +145,9 @@ def change(cursor, repo, ctx, family, doc_id, body, request_id):
             repo.update('VC_Iesiri_H', {'NumarBC': text}, {'IdBonConsum': bon_id}, bump_version=True)
     if family == 'bc':
         kind = consumption_numbering.kind(scoped)
+    elif family == 'br':
+        from .documents import _kind
+        kind = _kind('br')
     else:
         from .oi import SPEC
         kind = SPEC[family]['kind']
