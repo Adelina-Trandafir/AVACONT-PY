@@ -4,6 +4,9 @@ import { ComboTree } from '../components/combotree/combotree.js';
 import { el } from './ui.js';
 import { searchOptions } from './search-settings.js';
 import { format } from './fields.js';
+import { numberValue } from './receipt-number.js';
+
+const alphabetical = new Intl.Collator('ro', { sensitivity: 'base' });
 
 export function returnSourceLabel(doc) {
   return `${doc.number} • ${format(doc.date, { type: 'date' })} • ${doc.category || ''} • ${format(doc.total, { type: 'decimal' })} lei`;
@@ -16,7 +19,9 @@ export function returnSourceField(owner, sources, value, fallback, editable, onC
   const host = el('div'), input = el('input', { type: 'hidden', value: value == null ? '' : String(value) });
   node.append(host, input);
   const receivers = new Map();
-  for (const doc of sources) {
+  const ordered = [...sources].sort((a, b) => alphabetical.compare(a.receiver || 'Fără primitor', b.receiver || 'Fără primitor')
+    || String(b.date ?? '').localeCompare(String(a.date ?? '')) || numberValue(b.number) - numberValue(a.number));
+  for (const doc of ordered) {
     const id = String(doc.receiver_id ?? '');
     if (!receivers.has(id)) receivers.set(id, { id: `receiver:${id}`, label: doc.receiver || 'Fără primitor', children: [] });
     receivers.get(id).children.push({ id: String(doc.id), label: returnSourceLabel(doc) });
@@ -47,6 +52,7 @@ export function returnSourceField(owner, sources, value, fallback, editable, onC
 export function returnProductNodes(eligible, selected = []) {
   const used = new Set(selected.filter(line => line.variant != null).map(line => String(line.variant)));
   return eligible.filter(line => !used.has(String(line.variant)) && Number(String(line.left ?? 0).replace(',', '.')) > 0)
+    .sort((a, b) => alphabetical.compare(a.name, b.name))
     .map(line => ({ id: String(line.variant),
       label: `${line.name} • ${format(line.PUTVA, { type: 'decimal' })} lei • rămas ${format(line.left, { type: 'decimal' })} ${line.um || ''}` }));
 }

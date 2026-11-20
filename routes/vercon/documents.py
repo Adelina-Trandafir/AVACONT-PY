@@ -319,7 +319,12 @@ def _assign_number(cursor, ctx, family, manual, errors, exclude=None, account=No
 
 # ---- guards shared by edit and cancel --------------------------------------------------------------------------------
 def _load_for_write(repo, ctx, family, doc_id, base_version):
-    table, pk = ('VC_NIR', 'IdIntrare') if family in ('nir', 'storno') else ('VC_Iesiri_H', 'IdBonConsum')
+    if family == 'lista':
+        table, pk = 'VC_LABC', 'IdLista'
+    elif family in ('nir', 'storno'):
+        table, pk = 'VC_NIR', 'IdIntrare'
+    else:
+        table, pk = 'VC_Iesiri_H', 'IdBonConsum'
     rows = repo.select(table, {pk: doc_id}, for_update=True)
     if not rows:
         raise NomError('NOT_FOUND', 'Documentul nu mai există.', 404)
@@ -384,13 +389,15 @@ def _mark_cancelled(cursor, ctx, table, pk, doc_id, reason, base_version):
 
 # ---- NIR (receipt) ---------------------------------------------------------------------------------------------------
 def cancel_document(cursor, repo, ctx, family, doc_id, body, request_id):
-    from . import archive, invoices
+    from . import archive, food_list_recalculation, invoices, recalculation_audit
     reason = _check_cancel_input(body)
     link = invoices.link_of(cursor, ctx, doc_id) if family == 'nir' and invoices.ready(cursor) else None
     if link:
         invoices.load(cursor, link['FACTURA_ID'], lock=True)
     table, pk, before = _load_for_write(repo, ctx, family, doc_id, body.get('version'))
     _guard_dependents(cursor, ctx, family, doc_id, 'cancel')
+    source_id = before['IdRetur'] if family == 'br' else None
+    prior_food = food_list_recalculation.snapshot_for_return(cursor, repo, ctx, source_id)
     document_day = before['Data'] if family in ('nir', 'storno') else before['DataBC']
     month_start = consumption_timeline.work_month_start(cursor, ctx, document_day)
     _mark_cancelled(cursor, ctx, table, pk, doc_id, reason, before['Version'])
@@ -402,6 +409,10 @@ def cancel_document(cursor, repo, ctx, family, doc_id, body, request_id):
     archived = archive.purge(cursor, ctx, family, doc_id, reason, ctx['email'])   # VC14-04: kept in the archive, gone from the tables
     if link:
         invoices.refresh_state(cursor, link['FACTURA_ID'])
+    if prior_food:
+        origin = recalculation_audit.cause('br', doc_id, before['NumarBC'], document_day,
+                                           before['Version'] + 1, action='anularea')
+        food_list_recalculation.refresh_after_return(cursor, repo, ctx, source_id, prior_food, origin, request_id)
     protocol.audit(cursor, ctx, family + '.cancel', table, doc_id, {'Anulat': 0}, {'Anulat': 1, 'Motiv': reason, 'Arhiva': archived}, None, request_id)
     return {'id': doc_id, 'deleted': True}
 
@@ -687,8 +698,10 @@ def return_eligible(cursor, ctx, bc_id, exclude=None):
 
 
 def return_sources(cursor, ctx, exclude=None):
-    """SLICE-VC20-02: the consumption bons a return can still be made from: not annulled, not tied to a food list (ALIMENTE), and with at
-    least one product that has quantity left to return. `exclude` = the return being edited (its own quantities do not count as returned)."""
+    """Active consumption bons with at least one product left to return.
+
+    Ignore the quantities of the return being edited or linked.
+    """
     s, g, e = _scope(ctx)
     cursor.execute(
         'SELECT o.IdBonConsum AS id FROM VC_Iesiri o JOIN VC_Iesiri_H h ON h.SubunitId=o.SubunitId AND h.GestiuneId=o.GestiuneId '
@@ -701,7 +714,7 @@ def return_sources(cursor, ctx, exclude=None):
         'AND r.IdRetur=o.IdBonConsum AND COALESCE(r.Retur,0)=1 AND r.Anulat=0 AND r.IdBonConsum<>%s),0)',
         (s, g, e, exclude or 0))
     open_ids = {row['id'] for row in cursor.fetchall()}
-    return [row for row in list_documents(cursor, ctx, 'bc') if row['id'] in open_ids and not row['linked'] and not row['annulled']]
+    return [row for row in list_documents(cursor, ctx, 'bc') if row['id'] in open_ids]
 
 
 def _source_bc(repo, source_id):
@@ -744,41 +757,51 @@ def _clean_return_lines(cursor, ctx, source_id, raw_lines, exclude=None):
 
 
 def create_br(cursor, repo, ctx, exercise, body, request_key, request_id):
+    from . import food_list_recalculation, recalculation_audit
+
     source = _source_bc(repo, _int(body.get('source')))
+    source_id = source['IdBonConsum']
     header = body.get('header') if isinstance(body.get('header'), dict) else {}
     errors = {}
     cols = _bon_header(cursor, repo, ctx, exercise, header, errors, source=source)
     _fail(errors)
-    lines = _clean_return_lines(cursor, ctx, source['IdBonConsum'], body.get('lines'))
+    lines = _clean_return_lines(cursor, ctx, source_id, body.get('lines'))
     number, text = _assign_number(cursor, ctx, 'br', header.get('Numar'), errors)
     _fail(errors)
     total = numeric.to_stored(total_of(lines, ctx['scale']), ctx['scale'])
-    doc_id = repo.insert('VC_Iesiri_H', {**cols, 'IdRetur': source['IdBonConsum'], 'NumarBC': text, 'ValoareBC': total, 'Retur': 1, 'DataSalvare': utc_now()})
+    prior_food = food_list_recalculation.snapshot_for_return(cursor, repo, ctx, source_id)
+    doc_id = repo.insert('VC_Iesiri_H', {**cols, 'IdRetur': source_id, 'NumarBC': text, 'ValoareBC': total, 'Retur': 1, 'DataSalvare': utc_now()})
     now = utc_now()
     for line in lines:
         repo.insert('VC_IesiriRetur', {'IdBonConsum': doc_id, 'IdProdus': line['variant'], 'Cant': line['Cant'], 'PUTVA': line['PUTVA'], 'DataSalvare': now})
+    origin = recalculation_audit.cause('br', doc_id, text, cols['DataBC'], 1, action='salvarea')
+    recalculated = food_list_recalculation.refresh_after_return(cursor, repo, ctx, source_id, prior_food, origin, request_id)
     protocol.freeze(cursor, ctx)
     protocol.audit(cursor, ctx, 'br.create', 'VC_Iesiri_H', doc_id, None, {'header': cols, 'number': text, 'total': total, 'lines': len(lines)}, request_key, request_id)
-    return {'id': doc_id, 'number': text}
+    return {'id': doc_id, 'number': text, 'recalculated_lists': recalculated}
 
 
 def edit_br(cursor, repo, ctx, exercise, doc_id, body, request_id):
+    from . import food_list_recalculation, recalculation_audit
+
     table, pk, before = _load_for_write(repo, ctx, 'br', doc_id, body.get('version'))
     if before['IdRetur'] is None:
         message = 'Returul nu are bon sursă. Asociați-l mai întâi cu un bon de consum, apoi îl puteți modifica.'
         raise NomError('SOURCE_REQUIRED', message, 422, {'source': message})
-    source = _source_bc(repo, before['IdRetur'])
+    source_id = before['IdRetur']
+    source = _source_bc(repo, source_id)
     header = body.get('header') if isinstance(body.get('header'), dict) else {}
     errors = {}
     cols = _bon_header(cursor, repo, ctx, exercise, header, errors, source=source)
     _fail(errors)
-    lines = _clean_return_lines(cursor, ctx, source['IdBonConsum'], body.get('lines'), exclude=doc_id)
+    lines = _clean_return_lines(cursor, ctx, source_id, body.get('lines'), exclude=doc_id)
     text = before['NumarBC']
     manual = header.get('Numar')
     if manual not in (None, '') and _int(manual) != bon_number.parse('br', text):
         _, text = _assign_number(cursor, ctx, 'br', manual, errors, exclude=doc_id)
     _fail(errors)
     variants = _document_variants(cursor, ctx, 'br', doc_id) | {line['variant'] for line in lines}
+    prior_food = food_list_recalculation.snapshot_for_return(cursor, repo, ctx, source_id)
     repo.delete('VC_IesiriRetur', {'IdBonConsum': doc_id})
     now = utc_now()
     for line in lines:
@@ -788,8 +811,10 @@ def edit_br(cursor, repo, ctx, exercise, doc_id, body, request_id):
         raise NomError('CONFLICT', 'Documentul a fost modificat de altcineva. Reîncărcați documentul.', 409)
     month_start = consumption_timeline.work_month_start(cursor, ctx, cols['DataBC'], before['DataBC'])
     consumption_timeline.require_nonnegative(cursor, ctx, variants, month_start)
+    origin = recalculation_audit.cause('br', doc_id, text, cols['DataBC'], before['Version'] + 1)
+    recalculated = food_list_recalculation.refresh_after_return(cursor, repo, ctx, source_id, prior_food, origin, request_id)
     protocol.audit(cursor, ctx, 'br.update', 'VC_Iesiri_H', doc_id, {'NumarBC': before['NumarBC'], 'ValoareBC': before['ValoareBC']}, {'header': cols, 'total': total, 'lines': len(lines)}, None, request_id)
-    return {'id': doc_id, 'number': text}
+    return {'id': doc_id, 'number': text, 'recalculated_lists': recalculated}
 
 
 from .receipts import create_nir, edit_nir, _has_numarsub

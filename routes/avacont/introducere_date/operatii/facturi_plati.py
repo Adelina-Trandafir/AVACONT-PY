@@ -96,7 +96,7 @@ def get_facturi_plati_context():
         cursor.execute("SHOW COLUMNS FROM Parteneri LIKE 'CodClient'")
         coloana_cod_client = ", CodClient" if cursor.fetchone() else ""
         cursor.execute("SELECT IdPartener, CodPartener, DenumirePartener, CodFiscal, ContIBAN" + coloana_cod_client + " FROM Parteneri WHERE COALESCE(Ascuns, 0) = 0 "
-                       "ORDER BY DenumirePartener, IdPartener")
+                       "AND IdUnitate IN (" + postare.SQL_UNITATI_SURSEI + ") ORDER BY DenumirePartener, IdPartener", (sub["SursaSector"], an))
         parteneri = [{"idpartener": r["IdPartener"], "cod": r["CodPartener"] or "", "denumire": r["DenumirePartener"] or "", "cui": r["CodFiscal"] or "",
                       "codclient": r.get("CodClient") or "", "iban": r["ContIBAN"] or ""} for r in cursor.fetchall()]
         return json_utf8({

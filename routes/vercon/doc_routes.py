@@ -120,6 +120,8 @@ def register(bp, guard, scoped, open_db):
     def read_document(cursor, ctx, family, doc_id):
         doc = backend(family).get_document(cursor, repo_of(cursor, ctx), ctx, family, doc_id)
         document_order.annotate(cursor, ctx, family, doc)
+        if family == 'lista':
+            number_change.annotate(cursor, ctx, family, [doc])
         if family == 'storno':   # VC14-05: an FCS can be tied to an e-invoice too, so it carries the same markers and the same edit lock
             efactura_receipts.annotate(cursor, ctx, [doc])
             return doc
@@ -142,7 +144,7 @@ def register(bp, guard, scoped, open_db):
             ctx, _ = build(cursor, vctx, family, False)
             rows = backend(family).list_documents(cursor, ctx, family)
             document_order.annotate_rows(cursor, ctx, family, rows)
-            number_change.annotate(cursor, ctx, family, rows)   # VC16-02: «Modifica numar» is offered only in the current month
+            number_change.annotate(cursor, ctx, family, rows)
             if family in ('nir', 'storno'):
                 efactura_receipts.annotate(cursor, ctx, rows)
         return {'family': family, 'documents': rows, 'year': ctx['an'], 'closed': ctx['closed'], 'scale': ctx['scale'], 'zec': ctx['zec'],
@@ -315,13 +317,14 @@ def register(bp, guard, scoped, open_db):
         exclude = documents._int(request.args.get('exclude'))
         if request.args.get('exclude') is not None and (exclude is None or exclude <= 0):
             raise NomError('INVALID', 'Lista exclusă este invalidă.', 422)
+        number = documents._int(request.args.get('number'))
         with session(False) as cursor:
             ctx, exercise = build(cursor, vctx, 'lista', False)
             day = protocol.to_date(request.args.get('date'), 'Data listei', exercise)
             source = report_data.Source(cursor, g.portal['db_name'], ctx, {
                 'start': day.replace(month=1, day=1), 'end': day, 'document': exclude,
             })
-            values = food_balance.columns(food_balance.before(source, day, exclude), ctx['scale'])
+            values = food_balance.columns(food_balance.before(source, day, exclude, number=number), ctx['scale'])
         return {'date': day.isoformat(), **values}
 
     @bp.get('/api/vercon/mf/assets')
@@ -489,7 +492,7 @@ def register(bp, guard, scoped, open_db):
     @bp.post('/api/vercon/doc/<family>/<int:doc_id>/number')
     @guard('read')
     def doc_number_change(family, doc_id):
-        """Change only the number; NIR keeps its receipt rules, bons keep their current-month rules."""
+        """Change only the number, using the rules of the document's series."""
         if family not in ('nir', *number_change.FAMILIES):
             raise NomError('FAMILY_UNKNOWN', 'Numărul acestui document nu se poate modifica.', 404)
         data = body()

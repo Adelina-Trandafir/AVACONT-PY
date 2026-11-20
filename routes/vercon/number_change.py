@@ -1,8 +1,8 @@
-"""SLICE-VC16-02: «Modifica numar» -- the operator changes ONLY the number of a saved BC / BP / BT / BS.
+"""Change the number of a saved voucher or food list in its own series.
 
 Two rules decide it, both checked again here on save (the menu only hints):
 
-  * month   the document is dated in the CURRENT calendar month;
+  * month   vouchers must be dated in the current calendar month; food lists need an open exercise;
   * order   the numbers keep following the dates of their series: every document with a smaller number has a date on or
             before this one, every document with a bigger number a date on or after it (the same day is free). The number
             must also be free in the series.
@@ -22,6 +22,7 @@ TABLES = {   # family -> (table, document key, date column, number column)
     'bp': ('VC_OI_Predare', 'IDBP', 'DATABP', 'NRBP'),
     'bt': ('VC_OI_Transfer', 'IDBT', 'DATABT', 'NRBT'),
     'bs': ('VC_OI_Casare', 'IDBC', 'DATABC', 'NRBC'),
+    'lista': ('VC_LABC', 'IdLista', 'DATALA', 'NumarLA'),
 }
 FAMILIES = tuple(TABLES)
 
@@ -46,6 +47,10 @@ def _series(cursor, ctx, family, account):
     """[(id, number, day)] of the live documents of the series; the unreadable numbers (another kind) are left out."""
     from .documents import _all, _scope
     table, key, day, number = TABLES[family]
+    if family == 'lista':
+        return [(row['id'], row['number'] if (row['number'] or 0) > 0 else None, row['day']) for row in _all(cursor,
+                'SELECT IdLista AS id, DATE(DATALA) AS day, NumarLA AS number FROM VC_LABC '
+                'WHERE SubunitId=%s AND GestiuneId=%s AND ExercitiuId=%s AND Anulat=0', _scope(ctx))]
     if family in ('bc', 'br'):
         sql = ('SELECT {k} AS id, DATE({d}) AS day, {n} AS number FROM {t} WHERE SubunitId=%s AND GestiuneId=%s AND ExercitiuId=%s '
                'AND Anulat=0 AND COALESCE(Retur,0)={r}').format(k=key, d=day, n=number, t=table, r=1 if family == 'br' else 0)
@@ -67,7 +72,7 @@ def _series(cursor, ctx, family, account):
 
 def allowed(rows, doc_id, day):
     """(lowest, highest) number that keeps the numbers in the order of the dates; highest is None when nothing is above."""
-    others = [(number, when) for ident, number, when in rows if ident != doc_id]
+    others = [(number, when) for ident, number, when in rows if ident != doc_id and number is not None and when]
     low = max([number for number, when in others if when < day], default=0) + 1
     later = [number for number, when in others if when > day]
     return low, (min(later) - 1 if later else None)
@@ -82,13 +87,16 @@ def _range_text(low, high):
 
 
 def annotate(cursor, ctx, family, rows):
-    """The tree rows get `number_change` (the month rule; the order rule is checked on save) and the reason when it is not offered."""
+    """Mark documents that can offer the number action; the series is checked on save."""
     if family not in TABLES:
         return rows
     for row in rows:
         reason = ''
         if row.get('annulled'):
             reason = 'Documentul este anulat.'
+        elif family == 'lista':
+            if not (row.get('date') or (row.get('header') or {}).get('Data')):
+                reason = 'Lista nu are o dată înregistrată.'
         elif bon_number.parse(family, row.get('number')) is None:
             reason = 'Numărul acestui document nu poate fi modificat de aici.'
         elif not month_ok(row.get('date')):
@@ -101,20 +109,23 @@ def annotate(cursor, ctx, family, rows):
 def change(cursor, repo, ctx, family, doc_id, body, request_id):
     from .documents import _int
     table, key, _, column = TABLES[family]
-    if family in ('bc', 'br'):
+    if family in ('bc', 'br', 'lista'):
         from .documents import _load_for_write
         _, _, before = _load_for_write(repo, ctx, family, doc_id, body.get('version'))
-        old_text, account, bon_id = before['NumarBC'], before['IdMasina'], None
+        old_text, account, bon_id = before[column], before.get('IdMasina'), None
     else:
         from . import oi
         rows = oi._load(cursor, repo, ctx, family, doc_id, body.get('version'))
         old_text, account, bon_id = rows[0][column], None, rows[0].get('IdBonConsum') if family == 'bp' else None
-    old = bon_number.parse(family, old_text)
-    if old is None:
+    old = old_text if family == 'lista' else bon_number.parse(family, old_text)
+    if old is None and family != 'lista':
         raise NomError('NUMBER_KIND', 'Numărul acestui document nu poate fi modificat de aici.', 409)
     number = _int(body.get('number'))
     if number is None or number < 1:
         message = 'Numărul trebuie să fie un întreg pozitiv.'
+        raise NomError('INVALID', message, 422, {'number': message})
+    if family == 'lista' and number > 2_147_483_647:
+        message = 'Numărul listei poate avea cel mult valoarea 2147483647.'
         raise NomError('INVALID', message, 422, {'number': message})
     scoped = account if family == 'bc' and account is not None and consumption_numbering.per_account(cursor, ctx) else None
     series = _series(cursor, ctx, family, scoped)
@@ -122,21 +133,24 @@ def change(cursor, repo, ctx, family, doc_id, body, request_id):
     if own is None:
         raise NomError('NOT_FOUND', 'Documentul nu mai există.', 404)
     day = own[2]
-    if not month_ok(day):
+    if family == 'lista' and day is None:
+        raise NomError('NUMBER_DATE', 'Lista nu are o dată înregistrată.', 422)
+    if family != 'lista' and not month_ok(day):
         raise NomError('NUMBER_MONTH', month_message(), 422, {'number': month_message()})
     if number == old:
         message = 'Numărul este același. Introduceți alt număr.'
         raise NomError('NO_CHANGE', message, 422, {'number': message})
     if any(ident != doc_id and value == number for ident, value, _ in series):
-        message = 'Numărul %s este deja folosit.' % bon_number.text(family, number)
+        shown = number if family == 'lista' else bon_number.text(family, number)
+        message = 'Numărul %s este deja folosit.' % shown
         raise NomError('DUPLICATE', message, 422, {'number': message})
     low, high = allowed(series, doc_id, day)
     if number < low or (high is not None and number > high):
         message = 'Numerele trebuie să urmeze ordinea datelor. Pentru un document din %s numărul trebuie să fie %s.' % (
             day.strftime('%d.%m.%Y'), _range_text(low, high))
         raise NomError('NUMBER_CHRONOLOGY', message, 422, {'number': message})
-    text = bon_number.text(family, number)
-    if family in ('bc', 'br'):
+    text = number if family == 'lista' else bon_number.text(family, number)
+    if family in ('bc', 'br', 'lista'):
         if repo.update(table, {column: text}, {key: doc_id, 'Version': before['Version']}, bump_version=True) != 1:
             raise NomError('CONFLICT', 'Documentul a fost modificat de altcineva. Reîncărcați documentul.', 409)
     else:
@@ -148,6 +162,8 @@ def change(cursor, repo, ctx, family, doc_id, body, request_id):
     elif family == 'br':
         from .documents import _kind
         kind = _kind('br')
+    elif family == 'lista':
+        kind = 'LISTA'
     else:
         from .oi import SPEC
         kind = SPEC[family]['kind']

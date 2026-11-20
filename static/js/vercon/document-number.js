@@ -1,10 +1,10 @@
 import { subText } from './receipt-number.js';
 
 // Suggestions are read-only. Saving the document rechecks its family's number under the context lock.
-export function documentNumbers({ family, state, allocation, selection, api, aborted, controls, error, track }) {
-  let sequence = 0;
+export function documentNumbers({ family, state, allocation, selection, api, aborted, controls, error, track, clearStatus }) {
+  let sequence = 0, refused = '';
   return {
-    invalidate() { ++sequence; },
+    invalidate() { ++sequence; refused = ''; },
     async check(offer = false) {
       if (!['nir', 'storno', 'bc', 'bp', 'bt', 'bs'].includes(family) || state.mode === 'view' || allocation?.multi()) return;
       const draft = state.draft, receipt = ['nir', 'storno'].includes(family);
@@ -18,8 +18,16 @@ export function documentNumbers({ family, state, allocation, selection, api, abo
       const raw = automatic ? '' : currentNumber, sub = automatic ? 0 : currentSub, token = ++sequence;
       const day = draft.header.Data || '';
       const context = state.mode === 'add' && allocation ? allocation.numberSelection() : selection();
-      const answer = await track(api(`/api/vercon/doc/${family}/number?${new URLSearchParams(context)}&number=${encodeURIComponent(raw)}&sub=${sub}&date=${encodeURIComponent(day)}${family === 'nir' ? `&initial=${draft.tip === 'STOC_INITIAL' ? '1' : '0'}` : ''}${family === 'bc' && draft.header.IdMasina ? `&account=${encodeURIComponent(draft.header.IdMasina)}` : ''}${state.mode === 'edit' ? `&exclude=${state.doc.id}` : ''}`, { headers: { 'X-Vercon-Version': '' } }));
+      let answer;
+      try {
+        answer = await track(api(`/api/vercon/doc/${family}/number?${new URLSearchParams(context)}&number=${encodeURIComponent(raw)}&sub=${sub}&date=${encodeURIComponent(day)}${family === 'nir' ? `&initial=${draft.tip === 'STOC_INITIAL' ? '1' : '0'}` : ''}${family === 'bc' && draft.header.IdMasina ? `&account=${encodeURIComponent(draft.header.IdMasina)}` : ''}${state.mode === 'edit' ? `&exclude=${state.doc.id}` : ''}`, { headers: { 'X-Vercon-Version': '' } }));
+      } catch (failure) {
+        // The page shows this refusal in its status line; remember it so a later successful check (new date or number) can take it down.
+        if (failure?.name !== 'AbortError' && token === sequence) refused = failure?.message || '';
+        throw failure;
+      }
       if (aborted() || draft !== state.draft || token !== sequence || draft.header.Data !== day || String(draft.header.Numar || '') !== String(currentNumber) || (Number(draft.header.NumarSub) || 0) !== currentSub || automatic && !draft.autoNumber) return;
+      if (refused) { clearStatus?.(refused); refused = ''; }
       const { input, subGroup, subBox, setLocked } = controls();
       if (receipt) {
         draft.nirNumberLocked = false;

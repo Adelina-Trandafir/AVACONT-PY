@@ -5,6 +5,7 @@ import { format, formatMoney, parse } from './fields.js';
 import { el, scope, field, column, grid, paintTree, groupedNodes, docNode, modal, rowMenu, openMenu, showMessage, statusBar } from './ui.js';
 import { documentReport } from './document-report.js';
 import { showDocumentHistory } from './document-history.js';
+import { changeDocumentNumber } from './number-change.js';
 import { ActionAddButton } from '../components/action-add-button/action-add-button.js';
 import { receiptTotal } from './receipt-reconciliation.js';
 
@@ -77,7 +78,7 @@ export function mountLista(host, opts) {
     if (v) for (const spec of [{ key: 'Numar', label: 'Număr listă', type: 'int', min: 1 }, { key: 'Data', label: 'Data', type: 'date', required: true }, { key: 'Comentarii', label: 'Comentarii', type: 'text' }]) {
       const f = field(spec, v.header[spec.key], fullEdit() || state.mode === 'portions' && spec.key === 'Data' && state.doc?.date_editable, (raw) => {
         state.draft.header[spec.key] = raw; state.dirty = true;
-        if (spec.key === 'Data') void refreshPriorTotals();
+        if (spec.key === 'Data' || spec.key === 'Numar') void refreshPriorTotals();
       }, headUi);
       if (spec.key === 'Numar') { f.input.placeholder = 'Automat'; f.input.title = 'Lăsați gol pentru numerotare automată.'; }
       if (spec.key === 'Data' && state.mode === 'portions') {
@@ -120,13 +121,15 @@ export function mountLista(host, opts) {
     if (!v) return;
     const parsed = parse(v.header.Data, { type: 'date', required: true });
     if (!parsed.ok) { paintPriorTotals(null, 'Alegeți data listei pentru calcul.'); return; }
-    const date = parsed.value;
-    const isCurrent = () => !disposed && sequence === balanceSequence && token === generation && value()?.header.Data === date;
-    paintPriorTotals(null, 'Se calculează soldul anterior datei listei…');
-    const exclude = state.mode !== 'add' && state.doc ? '&exclude=' + state.doc.id : '';
+    const date = parsed.value, listNumber = v.header.Numar;
+    const isCurrent = () => !disposed && sequence === balanceSequence && token === generation;
+    paintPriorTotals(null, 'Se calculează soldul anterior listei…');
+    const params = new URLSearchParams({ date });
+    if (listNumber != null && listNumber !== '') params.set('number', listNumber);
+    if (state.mode !== 'add' && state.doc) params.set('exclude', state.doc.id);
     try {
-      const values = await opts.api(url('/balance', '&date=' + encodeURIComponent(date) + exclude));
-      if (isCurrent()) paintPriorTotals(values, 'Cumulat înainte de ' + dateText(date) + ', conform raportului.');
+      const values = await opts.api(url('/balance', '&' + params));
+      if (isCurrent()) paintPriorTotals(values, 'Sold cumulat înainte de această listă, conform raportului.');
     } catch (error) {
       if (!isCurrent()) return;
       paintPriorTotals(null, 'Soldul anterior nu a putut fi calculat.'); report(error);
@@ -206,7 +209,7 @@ export function mountLista(host, opts) {
         column({ key: 'number', label: 'Număr BC', type: 'int' }),
         column({ key: 'date', label: 'Data', type: 'date' }),
         column({ key: 'receiver', label: 'Primitor' }, { width: 240 }),
-        column({ key: 'total', label: 'Valoare BC', type: 'decimal' }),
+        column({ key: 'total', label: 'Valoare netă BC', type: 'decimal' }),
         { key: 'actions', title: '⋮', width: 36, display: 'button', actionText: '⋮' }],
       footer: true, footerCaption: '', footerAction: { label: '+ Adaugă rând', span: 2, disabled: !fullEdit() }, onFooterAction: () => chooseBon().catch(report),
       onCellAction: ({ row }) => rowMenu(bonsGrid, row, [{ label: 'Scoate BC din listă', disabled: !fullEdit(), run: async () => {
@@ -236,7 +239,7 @@ export function mountLista(host, opts) {
     let selected; popup.body.append(tree, detail); popup.footer.append(cancel, add); cancel.addEventListener('click', popup.close);
     const nodes = groupedNodes(available, [(row) => row.receiver, (row) => dateText(row.date)], (row) => row.number + ' • ' + amount(row.total) + ' lei',
       [null, (row) => ({ sortType: 'date', sortValue: row.date, sortDirection: 'desc' }),
-        (row) => ({ sortType: 'date', sortValue: row.date, sortDirection: 'desc', sortThen: [{ type: 'number', value: numberValue(row.number) }, { type: 'number', value: row.id }] })]);
+        (row) => ({ sortType: 'date', sortValue: row.date, sortDirection: 'desc', sortThen: [{ type: 'number', value: numberValue(row.number) }] })]);
     const stripActions = (rows) => rows.forEach((node) => { delete node.rightIcon; if (node.children) stripActions(node.children); }); stripActions(nodes);
     paintTree(tree, nodes, { title: 'Bonuri disponibile', onSelect: (id) => { selected = available.find((row) => String(row.id) === id); add.disabled = !selected; detail.textContent = selected ? selected.number + ' • ' + selected.receiver + ' • ' + amount(selected.total) + ' lei' : ''; } }, popup.scope);
     if (!available.length) detail.textContent = 'Nu există bonuri de consum disponibile.';
@@ -263,6 +266,8 @@ export function mountLista(host, opts) {
     paintTree(treeHost, nodes, { title: 'Liste salvate', showSearchBox: false, collapsed: true, selected: state.doc?.id, onSelect: (id) => openDoc(id).catch(report), onAction: (id, anchor) => openMenu(anchor, [
       { label: 'Deschide', run: () => openDoc(id) },
       { label: editLabel(state.docs.find(row => String(row.id) === id)), disabled: !state.canWrite || !canModify(state.docs.find(row => String(row.id) === id)), run: async () => { await openDoc(id); if (!disposed && state.doc && String(state.doc.id) === id) startEdit(); } },
+      { icon: '#', label: 'Modifică număr', disabled: !state.canWrite || !state.docs.find(row => String(row.id) === id)?.number_change,
+        run: () => changeNumber(id).catch(report) },
       { label: 'Vizualizare', run: async () => { await openDoc(id); if (!disposed && state.doc && String(state.doc.id) === id) await showPreview(); } },
       { label: 'Istoric', run: async () => { await openDoc(id); if (!disposed && state.doc && String(state.doc.id) === id) await history(); } },
       { label: 'Anulează lista', disabled: !state.canWrite || state.docs.some((row) => String(row.id) === id && (row.annulled || row.order_locked)), run: async () => { await openDoc(id); if (!disposed && state.doc && String(state.doc.id) === id) await cancelList(); } },
@@ -279,7 +284,7 @@ export function mountLista(host, opts) {
       const m = v.meals[id]; sections.push({ title: label, columns: [column({ key: 'P', label: 'Porții', type: 'int' }), column({ key: 'VMD', label: 'Preț', type: 'decimal' }), column({ key: 'V', label: 'Valoare', type: 'decimal' })], rows: [{ ...m, V: editing() ? mealValue(m) : m.V }] },
         { title: 'Feluri • ' + label, columns: [column({ key: 'Tip', label: 'FELUL' }), column({ key: 'Explicatie', label: 'Explicații' }, { width: 480 })], rows: m.items.filter(row => !isBlankDish(row)) });
     }
-    sections.push({ title: 'Bonuri asociate', columns: [column({ key: 'number', label: 'BC', type: 'int' }), column({ key: 'date', label: 'Data', type: 'date' }), column({ key: 'receiver', label: 'Primitor' }, { width: 260 }), column({ key: 'total', label: 'Valoare', type: 'decimal' })], rows: v.bons });
+    sections.push({ title: 'Bonuri asociate', columns: [column({ key: 'number', label: 'BC', type: 'int' }), column({ key: 'date', label: 'Data', type: 'date' }), column({ key: 'receiver', label: 'Primitor' }, { width: 260 }), column({ key: 'total', label: 'Valoare netă BC', type: 'decimal' })], rows: v.bons });
     const token = generation, draft = state.draft, doc = editing() ? null : state.doc;
     await documentReport({ api: opts.api, selection: opts.sel(), family: 'lista', document: doc,
       title: editing() ? 'Listă de alimente • Ciornă nesalvată' + (v.header.Numar ? ' nr. ' + v.header.Numar : '') : 'Listă de alimente nr. ' + state.doc.number,
@@ -355,6 +360,25 @@ export function mountLista(host, opts) {
     if (doc.order_locked) { say(doc.order_message, true); return; }
     const reason = await reasonBox('Anulați lista nr. ' + doc.number + '? Bonurile pot fi asociate altei liste.', { title: 'Anulare listă', yes: 'Anulează lista' }); if (!reason || disposed) return;
     root.inert = true; try { const result = await write('POST', '/' + doc.id + '/cancel', { reason, version: doc.version }); if (disposed) return; state.doc = result.document; paint(); say('Anulată și scoasă din evidență. Numărul poate fi folosit din nou.'); await refresh(); if (!disposed) paintSaved(); } finally { if (!disposed) root.inert = false; }
+  }
+  async function changeNumber(id) {
+    await openDoc(id);
+    const doc = state.doc, token = generation;
+    if (disposed || !state.canWrite || editing() || !doc?.number_change || String(doc.id) !== String(id)) return;
+    const isCurrent = () => !disposed && token === generation;
+    const requests = new Map();
+    const saved = await changeDocumentNumber({ doc, title: 'Lista de alimente nr.', key, isCurrent,
+      post: (number, version, request_key) => {
+        if (!isCurrent()) throw new Error('Lista selectată s-a schimbat. Redeschideți comanda.');
+        if (!requests.has(number)) requests.set(number, request_key);
+        return write('POST', `/${doc.id}/number`, { number, version, request_key: requests.get(number) });
+      } });
+    if (!saved || !isCurrent()) return;
+    state.doc = saved;
+    paint();
+    say(`Numărul listei a fost schimbat în ${saved.number}.`);
+    await refresh();
+    if (isCurrent()) paintSaved();
   }
   const ready = Promise.all([refresh(), opts.api(url('/lookups'))]).then(([, lookups]) => { if (!disposed) { state.lookups = lookups; paint(); } }).catch(report); paint();
   return { ready, isDirty: dirty,

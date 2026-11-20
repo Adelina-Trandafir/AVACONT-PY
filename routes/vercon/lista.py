@@ -26,6 +26,11 @@ MEALS = {   # key -> (table, portions, value of a portion, value of the meal, di
 }
 _MAX_ITEMS = 60
 
+# The source BC remains at its original value. Food lists charge its net consumption.
+_NET_BON_VALUE = ('h.ValoareBC - COALESCE((SELECT SUM(r.ValoareBC) FROM VC_Iesiri_H r '
+                  'WHERE r.SubunitId=h.SubunitId AND r.GestiuneId=h.GestiuneId AND r.ExercitiuId=h.ExercitiuId '
+                  'AND r.IdRetur=h.IdBonConsum AND r.Retur=1 AND r.Anulat=0),0)')
+
 
 # ---- reading ---------------------------------------------------------------------------------------------------------
 def list_documents(cursor, ctx, family):
@@ -53,7 +58,8 @@ def get_document(cursor, repo, ctx, family, doc_id):
                               'WHERE x.SubunitId=%s AND x.GestiuneId=%s AND x.ExercitiuId=%s AND x.IdLista=%s ORDER BY x.Id'.format(t=table), (s, g, e, doc_id))
         meals[key] = {'P': summary.get(p), 'VMD': _money(summary.get(v), scale), 'V': _money(summary.get(total), scale), 'D': summary.get(d),
                       'items': [{'id': i['Id'], 'IdFel': i['IdFel'], 'fel': i['DenFel'], 'Tip': i['Tip'], 'Explicatie': i['Explicatie']} for i in items]}
-    bons = _all(cursor, 'SELECT h.IdBonConsum, h.NumarBC, h.DataBC, h.ValoareBC, h.Anulat, c.Denumire FROM VC_LegBCLA l JOIN VC_Iesiri_H h ON h.SubunitId=l.SubunitId AND h.GestiuneId=l.GestiuneId '
+    bons = _all(cursor, f'SELECT h.IdBonConsum, h.NumarBC, h.DataBC, {_NET_BON_VALUE} AS ValoareBC, h.Anulat, c.Denumire '
+                        'FROM VC_LegBCLA l JOIN VC_Iesiri_H h ON h.SubunitId=l.SubunitId AND h.GestiuneId=l.GestiuneId '
                         'AND h.ExercitiuId=l.ExercitiuId AND h.IdBonConsum=l.IdBonConsum LEFT JOIN VC_Clienti c ON c.SubunitId=h.SubunitId AND c.GestiuneId=h.GestiuneId AND c.IDC=h.IDC '
                         'WHERE l.SubunitId=%s AND l.GestiuneId=%s AND l.ExercitiuId=%s AND l.IdLista=%s ORDER BY h.DataBC, h.IdBonConsum', (s, g, e, doc_id))
     doc = {'family': 'lista', 'id': doc_id, 'version': head['Version'], 'annulled': bool(head['Anulat']), 'reason': head['MotivAnulare'], 'annulled_by': head['AnulatDe'],
@@ -87,7 +93,8 @@ def eligible_bons(cursor, ctx, exclude_list=None):
     """The bons a list can still take: this gestiune and exercise, not cancelled, not a return, not in ANOTHER list."""
     s, g, e = _scope(ctx)
     scale = ctx['scale']
-    rows = _all(cursor, 'SELECT h.IdBonConsum, h.NumarBC, h.DataBC, h.ValoareBC, c.Denumire FROM VC_Iesiri_H h LEFT JOIN VC_Clienti c ON c.SubunitId=h.SubunitId AND c.GestiuneId=h.GestiuneId AND c.IDC=h.IDC '
+    rows = _all(cursor, f'SELECT h.IdBonConsum, h.NumarBC, h.DataBC, {_NET_BON_VALUE} AS ValoareBC, c.Denumire '
+                        'FROM VC_Iesiri_H h LEFT JOIN VC_Clienti c ON c.SubunitId=h.SubunitId AND c.GestiuneId=h.GestiuneId AND c.IDC=h.IDC '
                         'WHERE h.SubunitId=%s AND h.GestiuneId=%s AND h.ExercitiuId=%s AND COALESCE(h.Retur,0)=0 AND h.Anulat=0 AND NOT EXISTS (SELECT 1 FROM VC_LegBCLA l WHERE l.SubunitId=h.SubunitId '
                         'AND l.GestiuneId=h.GestiuneId AND l.ExercitiuId=h.ExercitiuId AND l.IdBonConsum=h.IdBonConsum AND l.IdLista<>%s) ORDER BY h.DataBC DESC, h.IdBonConsum DESC', (s, g, e, exclude_list or 0))
     return [{'id': r['IdBonConsum'], 'number': bon_number.display('bc', r['NumarBC']), 'date': _iso(r['DataBC']), 'receiver': r['Denumire'] or '', 'total': _money(r['ValoareBC'], scale)} for r in rows]
@@ -172,7 +179,8 @@ def _link_bons(repo, list_id, bons):
 
 
 def _bons_total(cursor, ctx, list_id):
-    row = _one(cursor, 'SELECT COALESCE(SUM(h.ValoareBC),0) AS t FROM VC_LegBCLA l JOIN VC_Iesiri_H h ON h.SubunitId=l.SubunitId AND h.GestiuneId=l.GestiuneId AND h.ExercitiuId=l.ExercitiuId '
+    row = _one(cursor, f'SELECT COALESCE(SUM({_NET_BON_VALUE}),0) AS t FROM VC_LegBCLA l '
+                       'JOIN VC_Iesiri_H h ON h.SubunitId=l.SubunitId AND h.GestiuneId=l.GestiuneId AND h.ExercitiuId=l.ExercitiuId '
                        'AND h.IdBonConsum=l.IdBonConsum WHERE l.SubunitId=%s AND l.GestiuneId=%s AND l.ExercitiuId=%s AND l.IdLista=%s AND h.Anulat=0', (*_scope(ctx), list_id))
     return Decimal(row['t'])
 

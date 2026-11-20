@@ -95,7 +95,7 @@ export function reasonBox(k_text, { title = 'Confirmare', label = 'Motiv', yes =
 // A box that asks for ONE whole number and saves it itself (SLICE-VC16-02, «Modifica numar»). `save(number)` is async and resolves with the
 // result; when it throws, the message stays in the box under the field (the operator corrects the number or gives up). Resolves with the
 // result of `save`, or null on No / Escape / outside click. «Yes» stays off until the field holds a different positive number than `value`.
-export function numberBox(k_text, { title = 'Număr', label = 'Număr nou', value = '', yes = 'Salvează', no = 'Renunță', save } = {}) {
+export function numberBox(k_text, { title = 'Număr', label = 'Număr nou', value = '', maxLength = 9, yes = 'Salvează', no = 'Renunță', save } = {}) {
   ensureStyle();
   return new Promise((k_resolve) => {
     const k_dialog = document.createElement('dialog');
@@ -105,7 +105,7 @@ export function numberBox(k_text, { title = 'Număr', label = 'Număr nou', valu
     const k_title = document.createElement('h2'); k_title.textContent = title; k_header.append(k_title);
     const k_body = document.createElement('p'); k_body.className = 'confirm-box__text'; k_body.textContent = k_text;
     const k_field = document.createElement('label'); k_field.className = 'confirm-box__field'; k_field.textContent = label;
-    const k_input = document.createElement('input'); k_input.type = 'text'; k_input.inputMode = 'numeric'; k_input.maxLength = 9; k_input.value = String(value);
+    const k_input = document.createElement('input'); k_input.type = 'text'; k_input.inputMode = 'numeric'; k_input.maxLength = maxLength; k_input.value = String(value);
     k_field.append(k_input);
     const k_error = document.createElement('p'); k_error.className = 'confirm-box__error'; k_error.setAttribute('role', 'alert'); k_error.hidden = true;
     const k_footer = document.createElement('footer');

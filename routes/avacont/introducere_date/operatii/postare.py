@@ -20,6 +20,10 @@ logger = logging.getLogger(__name__)
 FEL_INCHIDERE = "I"
 CENT = Decimal("0.01")
 
+# The unit of Parteneri.IdUnitate: one row of Unitati per sector+source and year, and every partner is kept once per unit (the same partner shows up once for each
+# sector+source and year). A window that works on ONE sector+source and year offers only the partners of that unit, else each partner would be offered several times.
+SQL_UNITATI_SURSEI = "SELECT IdUnitate FROM Unitati WHERE SursaSector = %s AND An = %s AND COALESCE(Ascuns, 0) = 0"
+
 
 class PostareEroare(Exception):
     """A refusal the operator can act on: `reason` is a code, the text is Romanian."""

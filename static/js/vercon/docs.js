@@ -105,7 +105,8 @@ export function mountDocuments(host, opts) {
   const intake = family === 'nir' ? efacturaIntake({ api: opts.api, sel: opts.sel }) : null;   // VC06-07: invoices the accountant sent from K-BOT
   const numbering = documentNumbers({ family, state, allocation, selection: opts.sel, api: opts.api,
     aborted: () => abort.signal.aborted, controls: () => ({ input: inputs.get('Numar'), ...subnumber.controls() }),
-    error: () => errors.get('h.Numar'), track: trackStorno });
+    error: () => errors.get('h.Numar'), track: trackStorno,
+    clearStatus: message => { if (status.getAttribute('role') === 'alert' && status.textContent.startsWith(message)) say(''); } });
   const checkNumber = numbering.check;
   const twins = ['nir', 'storno'].includes(family) ? invoiceTwins({ family, api: opts.api, url, state, status, aborted: () => abort.signal.aborted }) : { warn: async () => {} };   // VC14-05: same invoice number at the same supplier = a warning
   const subnumber = documentSubnumber({ family, owner: headerUi, state, check: checkNumber, report });
@@ -1041,7 +1042,7 @@ export function mountDocuments(host, opts) {
       state.requestKey ||= key(); state.pendingBody ||= structuredClone({ ...data.body, ...(state.mode === 'edit' ? { version: state.doc.version } : {}) });
       submitted = true;
       const result = await json(state.mode === 'add' ? 'POST' : 'PUT', state.mode === 'add' ? family === 'nir' ? '/distribution' : '' : `/${state.doc.id}`, { ...state.pendingBody, request_key: state.requestKey });
-      if (abort.signal.aborted) return; Object.assign(state, { doc: result.document, mode: 'view', draft: null, dirty: false, requestKey: null, pendingBody: null }); paint(); say(result.receipts ? 'Salvat: ' + result.receipts.map(item => `${item.name} · NIR ${item.number}`).join('; ') : result.result?.recalculated_lists?.length ? 'Salvat. Economiile / depășirile listei de alimente asociate au fost recalculate.' : result.replayed ? 'Salvat (cererea fusese deja aplicată).' : 'Salvat.'); try { if (family === 'nir') { await load(); if (!abort.signal.aborted) paint(); } await refresh(); if (!abort.signal.aborted) paintSaved(); } catch (error) { report(error); } }
+      if (abort.signal.aborted) return; Object.assign(state, { doc: result.document, mode: 'view', draft: null, dirty: false, requestKey: null, pendingBody: null }); paint(); say(result.receipts ? 'Salvat: ' + result.receipts.map(item => `${item.name} · NIR ${item.number}`).join('; ') : result.result?.recalculated_lists?.length ? 'Salvat. Depășirile și economiile au fost recalculate.' : result.replayed ? 'Salvat (cererea fusese deja aplicată).' : 'Salvat.'); try { if (family === 'nir') { await load(); if (!abort.signal.aborted) paint(); } await refresh(); if (!abort.signal.aborted) paintSaved(); } catch (error) { report(error); } }
     catch (error) {
       if (error.fields) showErrors(error.fields);
       if (submitted && error.status && error.status < 500) { state.requestKey = null; state.pendingBody = null; }

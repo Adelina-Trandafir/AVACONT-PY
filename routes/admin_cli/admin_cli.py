@@ -91,6 +91,7 @@ from routes.schema_sync.schema_common import (COMMON_DB, FORBIDDEN_TARGETS, SOUR
 
 from routes.admin_cli.admin_backup import BACKUP_DIR      # the dump verbs live in admin_backup.py (ME02-02)
 from routes.admin_cli import vercon_bc_delete
+from routes.admin_cli import vercon_oi_golire
 JOURNAL_ACTOR_DEFAULT = "scavatarsoft@gmail.com"
 
 from routes.admin_cli.admin_common import (
@@ -384,6 +385,19 @@ def _c_fisa_angajament(conn, db, param):
                   "%d randuri. DIAG = verificarile calculate; restul = randurile brute ale tabelelor." % len(rows), raw=True)
 
 
+def _c_facturi_plati_cui(conn, db, param):
+    """AVACONT, read only: the invoices and payments of one CodFiscal per SS, from the accounting operations
+    (routes/admin_cli/facturi_plati_cui.py); returns several blocks."""
+    from routes.admin_cli.facturi_plati_cui import check
+    return check(conn, db, param, _block)
+
+
+def _c_facturi_plati_cui_parteneri(conn, db):
+    """AVACONT, read only: the partners (one per CodFiscal) of the database, for the choice box of the command above."""
+    from routes.admin_cli.facturi_plati_cui import partners
+    return partners(conn, db, _block)
+
+
 def _c_profil_produs(conn, db, param):
     """VERCON: every movement of one IdProdus in the unit database (routes/admin_cli/vercon_profile.py); returns several blocks."""
     from routes.admin_cli.vercon_profile import profile
@@ -544,6 +558,11 @@ COMMANDS = {
     "analyze": ("ANALYZE TABLE", "Actualizeaza statisticile tabelelor (scrie, dar nu schimba date).", True, _c_analyze),
     "fisa_angajament": ("Fisa angajament", "Tot ce stie baza despre un angajament, intr-un singur tabel (verificarile KE intai, apoi randurile "
                         "din toate tabelele). Cere o baza anume si codul angajamentului.", False, _c_fisa_angajament),
+    "facturi_plati_cui": ("Facturi si plati pe CodFiscal", "Pentru un furnizor (ales dupa CodFiscal din lista partenerilor bazei) arata, pe fiecare SS si an, "
+                          "facturile (evidente Tip E) cu cat s-a platit si restul, platile (Tip P, cu numarul ordinului) si celelalte operatii contabile "
+                          "pe care le are partenerul. Doar citire; cere o baza anume.", False, _c_facturi_plati_cui),
+    "facturi_plati_cui_parteneri": ("Parteneri cu CodFiscal", "Lista furnizorilor bazei (unul pe CodFiscal) pentru caseta de alegere din comanda "
+                                    "«Facturi si plati pe CodFiscal». Doar citire; cere o baza anume.", False, _c_facturi_plati_cui_parteneri),
     "profil_produs": ("Profil produs VERCON", "Tot ce stie baza despre un produs (IdProdus): fiecare rand din fiecare tabela VC_ in care apare, "
                       "cu antetul bonului/NIR-ului, plus verificarea registrului OI. Cere o baza anume si IdProdus.", False, _c_profil_produs),
     "adechit_copil": ("Informatii copil", "Tot ce stie baza despre un copil, gasit dupa CNP: copilul si platitorii lui, istoricul de grupe, lunile "
@@ -616,11 +635,13 @@ COMMANDS = {
                             "SCRIE, intr-o singura tranzactie, si NU se poate anula. Se porneste din butonul «Sterge angajamentul» de dupa analiza.",
                             True, _c_angajament_stergere),
     **vercon_bc_delete.commands(_block),
+    **vercon_oi_golire.commands(_block),
 }
 
 # Commands that need one typed value besides the database: name -> label of that value. They run on ONE database only.
 COMMAND_PARAMS = {
     "fisa_angajament": "Cod angajament",
+    "facturi_plati_cui": "CodFiscal",
     "profil_produs": "IdProdus",
     "adechit_copil": "CNP copil",
     "adechit_plata_lista": "CNP sau ID copil sursa",
@@ -636,12 +657,14 @@ COMMAND_PARAMS = {
     "angajament_stergere": "Cod angajament",
     vercon_bc_delete.DELETE: "Numărul bonului de consum sau ID",
     vercon_bc_delete.PREVIEW: "Numărul bonului de consum sau ID",
+    vercon_oi_golire.ANALYSIS: "Ani (TOATE sau 2022,2023); la mai multe gestiuni: IdGestiune;ani",
+    vercon_oi_golire.DELETE: "Valoarea data de analiza",
 }
 
 # Commands restricted to one selected database (including database-wide VERCON checks).
-SINGLE_DB_COMMANDS = {"adechit_plata_lista", "adechit_plata_analiza", "adechit_plata_muta", "oi_semne_repara", "storno_preturi", "storno_preturi_repara", "ddf_antete", "ddf_antete_explica", "ddf_antete_repara",
+SINGLE_DB_COMMANDS = {"facturi_plati_cui_parteneri", "adechit_plata_lista", "adechit_plata_analiza", "adechit_plata_muta", "oi_semne_repara", "storno_preturi", "storno_preturi_repara", "ddf_antete", "ddf_antete_explica", "ddf_antete_repara",
                      "extrase_lipsa", "extrase_lipsa_repara", "receptii_lanturi", "receptii_lanturi_repara", "vercon_golire", "vercon_arhiva_anulate", "avacont_golire", "clasificatii_dubluri_repara", "angajament_analiza", "angajament_stergere",
-                     vercon_bc_delete.PREVIEW, vercon_bc_delete.DELETE}
+                     vercon_bc_delete.PREVIEW, vercon_bc_delete.DELETE, vercon_oi_golire.ANALYSIS, vercon_oi_golire.DELETE}
 
 
 def cmd_commands(args):

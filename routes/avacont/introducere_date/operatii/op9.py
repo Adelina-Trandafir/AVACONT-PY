@@ -7,7 +7,8 @@ the amount of each line (it starts as the amount of the header and can be change
 (Fel = A) and ONE operation (Tip = A) with one debit and one credit line, all in ONE transaction and through the posting service (postare.py).
 
     GET  /api/avacont/operatii-diverse/context?idsubunitate=<n>&an=<yyyy>
-        -> 200 { "subunitate": {idsubunitate, denumire, sursasector}, "note": [{numarnc, datanc, documente}], "urmatoare": n, "inchidere": "YYYY-MM-DD" | null }
+        -> 200 { "subunitate": {idsubunitate, denumire, sursasector}, "note": [{numarnc, datanc, documente}], "urmatoare": n, "inchidere": "YYYY-MM-DD" | null,
+           "parteneri": [{idpartener, cod, denumire}] (only the unit of the sector+source of the subunit and the year) }
     POST /api/avacont/operatii-diverse/salveaza
         { idsubunitate, an, idsablon, numarnc, numardocument, feldocument, datadocument, idpartener | null, linii: [ { idlinie, suma } ] }
         -> 200 { idnota, numarnc, an, operatii: [ { idlinie, iddocument, idoper, nrang } ] }
@@ -89,9 +90,13 @@ def get_operatii_diverse_context():
         sub = postare.subunitate_pentru(cursor, None, id_subunitate)
         note, urmatoare = postare.note_ale_subunitatii(cursor, id_subunitate, an)
         inchidere = postare.data_ultimei_inchideri(cursor, id_subunitate, an)
+        # The partner of the operation: only the ones of the unit of this sector+source and year (each partner is kept once per unit).
+        cursor.execute("SELECT IdPartener, CodPartener, DenumirePartener FROM Parteneri WHERE COALESCE(Ascuns, 0) = 0 AND IdUnitate IN (" + postare.SQL_UNITATI_SURSEI + ") "
+                       "ORDER BY DenumirePartener, IdPartener", (sub["SursaSector"], an))
+        parteneri = [{"idpartener": r["IdPartener"], "cod": r["CodPartener"] or "", "denumire": r["DenumirePartener"] or ""} for r in cursor.fetchall()]
         return json_utf8({"subunitate": {"idsubunitate": sub["IdSubunitate"], "denumire": sub["Denumire"], "sursasector": sub["SursaSector"]},
                           "note": [{"numarnc": n["NumarNC"], "datanc": _iso(n["DataNc"]), "documente": int(n["Documente"])} for n in note],
-                          "urmatoare": urmatoare, "inchidere": _iso(inchidere)}, 200)
+                          "urmatoare": urmatoare, "inchidere": _iso(inchidere), "parteneri": parteneri}, 200)
     except OpEroare as err:
         return json_utf8({"error": str(err)}, err.status)
     except postare.PostareEroare as err:

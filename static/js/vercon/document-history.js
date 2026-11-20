@@ -11,6 +11,7 @@ const OPERATIONS = {
   'nir.supplier': 'Modificare furnizor NIR',   // VC16-03
   'nir.number': 'Schimbare număr NIR',   // VC16-04
   'lista.bc_update': 'Recalculare după modificare BC',
+  'lista.number': 'Modificare număr listă de alimente',
   'lista.balance_recalculated': 'Recalculare automată DEP/EC',
   'lista.portions_update': 'Modificare număr copii / porții',
   'lista.date_update': 'Modificare dată listă de alimente',
