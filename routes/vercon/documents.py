@@ -629,6 +629,7 @@ def _clean_bon_lines(repo, ctx, raw_lines, errors, account=None):
 
 def edit_bc(cursor, repo, ctx, exercise, doc_id, body, request_id):
     from . import recalculation_audit
+    from .archive import release_renumbered
 
     table, pk, before = _load_for_write(repo, ctx, 'bc', doc_id, body.get('version'))
     _guard_dependents(cursor, ctx, 'bc', doc_id, 'edit')
@@ -666,6 +667,7 @@ def edit_bc(cursor, repo, ctx, exercise, doc_id, body, request_id):
     total = numeric.to_stored(total_of(total_lines, ctx['scale']), ctx['scale'])
     if repo.update('VC_Iesiri_H', {**cols, 'NumarBC': text, 'ValoareBC': total, 'DataSalvare': now}, {'IdBonConsum': doc_id, 'Version': before['Version']}, bump_version=True) != 1:
         raise NomError('CONFLICT', 'Documentul a fost modificat de altcineva. Reîncărcați documentul.', 409)
+    release_renumbered(cursor, ctx, 'bc', before, text)
     month_start = consumption_timeline.work_month_start(cursor, ctx, cols['DataBC'])
     consumption_timeline.require_nonnegative(cursor, ctx, variants, month_start)
     from .food_list_recalculation import refresh_for_bon
@@ -757,7 +759,7 @@ def _clean_return_lines(cursor, ctx, source_id, raw_lines, exclude=None):
 
 
 def create_br(cursor, repo, ctx, exercise, body, request_key, request_id):
-    from . import food_list_recalculation, recalculation_audit
+    from . import food_list_recalculation, number_change, recalculation_audit
 
     source = _source_bc(repo, _int(body.get('source')))
     source_id = source['IdBonConsum']
@@ -766,7 +768,8 @@ def create_br(cursor, repo, ctx, exercise, body, request_key, request_id):
     cols = _bon_header(cursor, repo, ctx, exercise, header, errors, source=source)
     _fail(errors)
     lines = _clean_return_lines(cursor, ctx, source_id, body.get('lines'))
-    number, text = _assign_number(cursor, ctx, 'br', header.get('Numar'), errors)
+    proposed = number_change.return_number(cursor, ctx, cols['DataBC'], header.get('Numar'))
+    number, text = _assign_number(cursor, ctx, 'br', proposed, errors)
     _fail(errors)
     total = numeric.to_stored(total_of(lines, ctx['scale']), ctx['scale'])
     prior_food = food_list_recalculation.snapshot_for_return(cursor, repo, ctx, source_id)
@@ -783,6 +786,7 @@ def create_br(cursor, repo, ctx, exercise, body, request_key, request_id):
 
 def edit_br(cursor, repo, ctx, exercise, doc_id, body, request_id):
     from . import food_list_recalculation, recalculation_audit
+    from .archive import release_renumbered
 
     table, pk, before = _load_for_write(repo, ctx, 'br', doc_id, body.get('version'))
     if before['IdRetur'] is None:
@@ -809,6 +813,7 @@ def edit_br(cursor, repo, ctx, exercise, doc_id, body, request_id):
     total = numeric.to_stored(total_of(lines, ctx['scale']), ctx['scale'])
     if repo.update('VC_Iesiri_H', {**cols, 'NumarBC': text, 'ValoareBC': total, 'DataSalvare': now}, {'IdBonConsum': doc_id, 'Version': before['Version']}, bump_version=True) != 1:
         raise NomError('CONFLICT', 'Documentul a fost modificat de altcineva. Reîncărcați documentul.', 409)
+    release_renumbered(cursor, ctx, 'br', before, text)
     month_start = consumption_timeline.work_month_start(cursor, ctx, cols['DataBC'], before['DataBC'])
     consumption_timeline.require_nonnegative(cursor, ctx, variants, month_start)
     origin = recalculation_audit.cause('br', doc_id, text, cols['DataBC'], before['Version'] + 1)

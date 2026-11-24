@@ -223,6 +223,7 @@ def create(cursor, repo, ctx, exercise, body, request_key, request_id):
 
 def edit(cursor, repo, ctx, exercise, doc_id, body, request_id):
     from . import recalculation_audit
+    from .archive import release_renumbered
 
     rows = repo.select('VC_LABC', {'IdLista': doc_id}, for_update=True)
     if not rows:
@@ -254,6 +255,7 @@ def edit(cursor, repo, ctx, exercise, doc_id, body, request_id):
     if repo.update('VC_LABC', {'NumarLA': number, 'DATALA': parsed['date'], 'ValoareBon': bons_total, 'ValoareLista': total, 'DEP': total - bons_total},
                    {'IdLista': doc_id, 'Version': before['Version']}, bump_version=True) != 1:
         raise NomError('CONFLICT', 'Lista a fost modificată de altcineva. Reîncărcați lista.', 409)
+    release_renumbered(cursor, ctx, 'lista', before, number)
     protocol.audit(cursor, ctx, 'lista.update', 'VC_LABC', doc_id, {'number': before['NumarLA'], 'total': before['ValoareLista']},
                    {'number': number, 'total': total, 'bons_added': result['added'], 'bons_removed': result['removed']}, None, request_id)
     origin = recalculation_audit.cause('lista', doc_id, number, parsed['date'], before['Version'] + 1)

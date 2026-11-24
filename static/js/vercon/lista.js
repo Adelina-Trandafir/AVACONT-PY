@@ -59,8 +59,17 @@ export function mountLista(host, opts) {
     say(); paint();
   }
   async function startAdd() {
-    if (!await allowDiscard()) return; ++generation; state.mode = 'add'; state.dirty = false; state.request = null;
+    if (!await allowDiscard()) return;
+    const token = ++generation;
+    state.mode = 'add'; state.dirty = false; state.request = null;
     state.draft = { header: { Numar: '', Data: state.lookups.today, Comentarii: '' }, meals: { md: blankMeal(), d: blankMeal(), c: blankMeal() }, bons: [] }; say(); paint();
+    const { rows } = await opts.api(`/api/vercon/numbering?${query()}`, { signal: opts.signal }).catch(() => ({ rows: [] }));
+    if (disposed || token !== generation) return;
+    const current = rows.find(row => row.key === 'lista')?.current;
+    if (!Number.isInteger(current) || current < 0) return;
+    const numberInput = inputs.get('Numar').input;
+    numberInput.placeholder = format(current + 1, { type: 'int' });
+    numberInput.title = 'Număr orientativ. Dacă lăsați câmpul gol, numărul final se atribuie la salvare.';
   }
   function startEdit() {
     if (!state.doc || !state.canWrite || state.doc.annulled) return;

@@ -205,13 +205,17 @@ def register(bp, guard, scoped, open_db):
     @bp.get('/api/vercon/doc/<family>/number')
     @guard('read')
     def receipt_number_check(family):
-        if family not in ('nir', 'storno', 'bc', *oi.FAMILIES_OI):
+        if family not in ('nir', 'storno', 'bc', 'br', *oi.FAMILIES_OI):
             raise NomError('FAMILY_UNKNOWN', 'Acest document nu folosește seria NIR/FCS.', 404)
         _need(family)
         vctx = scoped('read')
         exclude = documents._int(request.args.get('exclude'))
         with session(False) as cursor:
-            ctx, _ = build(cursor, vctx, family, False)
+            ctx, exercise = build(cursor, vctx, family, False)
+            if family == 'br':
+                day = protocol.to_date(request.args.get('date'), 'Data returului', exercise)
+                return {'suggested': number_change.return_number(cursor, ctx, day, request.args.get('number')),
+                        'valid': True, 'duplicate': False}
             if family == 'bc':
                 from .consumption_number import check
                 return check(cursor, ctx, request.args.get('number'), exclude, documents._int(request.args.get('account')))

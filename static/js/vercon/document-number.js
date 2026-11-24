@@ -6,8 +6,11 @@ export function documentNumbers({ family, state, allocation, selection, api, abo
   return {
     invalidate() { ++sequence; refused = ''; },
     async check(offer = false) {
-      if (!['nir', 'storno', 'bc', 'bp', 'bt', 'bs'].includes(family) || state.mode === 'view' || allocation?.multi()) return;
+      const returnOffer = family === 'br' && state.mode === 'add' && offer;
+      if (!(returnOffer || ['nir', 'storno', 'bc', 'bp', 'bt', 'bs'].includes(family)) || state.mode === 'view' || allocation?.multi()) return;
       const draft = state.draft, receipt = ['nir', 'storno'].includes(family);
+      const day = draft.header.Data || '';
+      if (returnOffer && !day) return;
       const nir = family === 'nir' && draft.tip !== 'STOC_INITIAL';
       // A blur of the empty number field (it fires while the new form is being drawn) must not cancel the automatic offer
       // that is already in flight: on a fresh draft an empty number is always answered with the next free one.
@@ -15,18 +18,26 @@ export function documentNumbers({ family, state, allocation, selection, api, abo
       const automatic = !nir && receipt && state.mode === 'add' && offer;
       if (automatic) draft.autoNumber = true;
       const currentNumber = draft.header.Numar || '', currentSub = Number(draft.header.NumarSub) || 0;
-      const raw = automatic ? '' : currentNumber, sub = automatic ? 0 : currentSub, token = ++sequence;
-      const day = draft.header.Data || '';
+      const raw = automatic || returnOffer ? '' : currentNumber, sub = automatic ? 0 : currentSub, token = ++sequence;
+      const isCurrent = () => !aborted() && draft === state.draft && token === sequence && draft.header.Data === day
+        && String(draft.header.Numar || '') === String(currentNumber) && (Number(draft.header.NumarSub) || 0) === currentSub
+        && (!automatic || draft.autoNumber);
       const context = state.mode === 'add' && allocation ? allocation.numberSelection() : selection();
       let answer;
       try {
         answer = await track(api(`/api/vercon/doc/${family}/number?${new URLSearchParams(context)}&number=${encodeURIComponent(raw)}&sub=${sub}&date=${encodeURIComponent(day)}${family === 'nir' ? `&initial=${draft.tip === 'STOC_INITIAL' ? '1' : '0'}` : ''}${family === 'bc' && draft.header.IdMasina ? `&account=${encodeURIComponent(draft.header.IdMasina)}` : ''}${state.mode === 'edit' ? `&exclude=${state.doc.id}` : ''}`, { headers: { 'X-Vercon-Version': '' } }));
       } catch (failure) {
+        if (returnOffer && !isCurrent()) return;
+        if (returnOffer && failure?.reason === 'NUMBER_CHRONOLOGY') {
+          draft.header.Numar = '';
+          controls().input?._clearValue();
+          const sink = error(); if (sink) sink.textContent = failure.message;
+        }
         // The page shows this refusal in its status line; remember it so a later successful check (new date or number) can take it down.
         if (failure?.name !== 'AbortError' && token === sequence) refused = failure?.message || '';
         throw failure;
       }
-      if (aborted() || draft !== state.draft || token !== sequence || draft.header.Data !== day || String(draft.header.Numar || '') !== String(currentNumber) || (Number(draft.header.NumarSub) || 0) !== currentSub || automatic && !draft.autoNumber) return;
+      if (!isCurrent()) return;
       if (refused) { clearStatus?.(refused); refused = ''; }
       const { input, subGroup, subBox, setLocked } = controls();
       if (receipt) {

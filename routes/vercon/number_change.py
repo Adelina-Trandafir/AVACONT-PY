@@ -65,7 +65,7 @@ def _series(cursor, ctx, family, account):
     out = []
     for row in _all(cursor, sql, params):
         parsed = bon_number.parse(family, row['number'])
-        if parsed is not None and row['day']:
+        if parsed is not None and (row['day'] or family == 'br'):
             out.append((row['id'], parsed, row['day']))
     return out
 
@@ -84,6 +84,35 @@ def _range_text(low, high):
     if high < low:
         return 'într-un interval liber (ordinea numerelor existente nu mai lasă niciun număr pentru această dată)'
     return 'exact %d' % low if low == high else 'între %d și %d' % (low, high)
+
+
+def return_number(cursor, ctx, day, raw=None):
+    """Choose or validate a whole number for a new BX in the existing return series."""
+    from .documents import _int
+
+    rows = _series(cursor, ctx, 'br', None)
+    low, high = allowed(rows, None, day)
+    occupied = {number for _, number, _ in rows}
+    if raw in (None, ''):
+        number = low
+        while number in occupied and (high is None or number <= high):
+            number += 1
+        if high is not None and number > high:
+            message = 'Nu există un număr BX liber pentru data returului.'
+            raise NomError('NUMBER_CHRONOLOGY', message, 422, {'h.Numar': message})
+        return number
+
+    number = _int(raw)
+    if number is None or number < 1:
+        message = 'Numărul trebuie să fie un întreg pozitiv.'
+        raise NomError('INVALID', message, 422, {'h.Numar': message})
+    if number in occupied:
+        message = 'Numărul %s este deja folosit.' % bon_number.text('br', number)
+        raise NomError('DUPLICATE', message, 422, {'h.Numar': message})
+    if number < low or (high is not None and number > high):
+        message = 'Pentru un retur din %s, numărul BX trebuie să fie %s.' % (day.strftime('%d.%m.%Y'), _range_text(low, high))
+        raise NomError('NUMBER_CHRONOLOGY', message, 422, {'h.Numar': message})
+    return number
 
 
 def annotate(cursor, ctx, family, rows):
@@ -107,6 +136,7 @@ def annotate(cursor, ctx, family, rows):
 
 
 def change(cursor, repo, ctx, family, doc_id, body, request_id):
+    from .archive import release_renumbered
     from .documents import _int
     table, key, _, column = TABLES[family]
     if family in ('bc', 'br', 'lista'):
@@ -116,7 +146,8 @@ def change(cursor, repo, ctx, family, doc_id, body, request_id):
     else:
         from . import oi
         rows = oi._load(cursor, repo, ctx, family, doc_id, body.get('version'))
-        old_text, account, bon_id = rows[0][column], None, rows[0].get('IdBonConsum') if family == 'bp' else None
+        before = rows[0]
+        old_text, account, bon_id = before[column], None, before.get('IdBonConsum') if family == 'bp' else None
     old = old_text if family == 'lista' else bon_number.parse(family, old_text)
     if old is None and family != 'lista':
         raise NomError('NUMBER_KIND', 'Numărul acestui document nu poate fi modificat de aici.', 409)
@@ -168,5 +199,6 @@ def change(cursor, repo, ctx, family, doc_id, body, request_id):
         from .oi import SPEC
         kind = SPEC[family]['kind']
     protocol.raise_counter(cursor, ctx, kind, number)
+    release_renumbered(cursor, ctx, family, before, text)
     protocol.audit(cursor, ctx, family + '.number', table, doc_id, {'number': old_text}, {'number': text}, None, request_id)
     return {'id': doc_id, 'number': text}

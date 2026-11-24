@@ -280,8 +280,9 @@ export function mountDocuments(host, opts) {
     const draft = state.draft, sequence = ++eligibleSequence, day = draft.header.Data, source = config.holder ? Number(draft.header[config.holder]) : draft.source;
     if (!source) { state.eligible = []; draft.lines = []; return; }
     if (config.holder) { state.eligible = []; draft.lines.forEach(line => { line._choice = -1; line.qty = line.left = '0'; }); }
-    const answer = await trackStorno(opts.api(url('/eligible', `&${config.holder ? 'holder' : 'source'}=${source}${state.mode === 'edit' ? `&exclude=${state.doc.id}` : ''}${family === 'storno' || custody ? `&date=${encodeURIComponent(day || '')}` : ''}`)));
-    if (abort.signal.aborted || draft !== state.draft || sequence !== eligibleSequence || draft.header.Data !== day || config.holder && Number(draft.header[config.holder]) !== source) return; state.eligible = answer.lines;
+    const dated = family === 'storno' || custody;
+    const answer = await trackStorno(opts.api(url('/eligible', `&${config.holder ? 'holder' : 'source'}=${source}${state.mode === 'edit' ? `&exclude=${state.doc.id}` : ''}${dated ? `&date=${encodeURIComponent(day || '')}` : ''}`)));
+    if (abort.signal.aborted || draft !== state.draft || sequence !== eligibleSequence || dated && draft.header.Data !== day || config.holder && Number(draft.header[config.holder]) !== source) return; state.eligible = answer.lines;
     if (family === 'storno' || family === 'br') {
       draft.lines.forEach(line => { const item = answer.lines.find(item => item.variant === line.variant); if (item) Object.assign(line, item); else if (line.variant) line.left = '0'; });
       if (!draft.lines.length) draft.lines.push(newLine());
@@ -477,7 +478,9 @@ export function mountDocuments(host, opts) {
           if (draft.source === value) return;
           if (draft.lines.some(line => !isBlankLine(line)) && !await confirmBox('Schimbarea bonului returnat elimină produsele alese din ciornă.', { yes: 'Schimbă bonul', no: 'Păstrează' })) { paintHeader(); return; }
           draft.source = value; draft.lines = [newLine()]; state.dirty = true;
+          const numberOffer = checkNumber(true).catch(report);
           try { await eligible(); if (draft !== state.draft || draft.source !== value) return; paintLines(); } catch (error) { report(error); throw error; }
+          await numberOffer;
         }, onHeaderKey, missing ? 'Fără bon sursă' : 'Alegeți bonul…');
       headerHost.append(item.node); inputs.set('source', item.input); errors.set('source', item.error);
       if (missing) headerHost.append(el('p', { className: 'vc-hint', textContent: 'Fără bon sursă. Asociați returul cu un bon de consum înainte de modificare.' }));
@@ -556,6 +559,7 @@ export function mountDocuments(host, opts) {
         }
         if (spec.key === 'Data' || syncNirDate) {
           availability();
+          if (family === 'br' && previous !== value) await checkNumber(true).catch(report);
           if (family === 'bp' && previous !== value) { state.available = {}; try { await loadWarehouseStock(); paintLines(); } catch (error) { report(error); } }
           if (config.holder && previous !== value) { try { await eligible(); paintLines(); } catch (error) { report(error); throw error; } }
           if (family === 'storno' && previous !== value) {
@@ -667,7 +671,7 @@ export function mountDocuments(host, opts) {
           formatter: value => !editing() && config.holder ? String(value ?? '') : config.holder ? state.eligible[Number(value)]?.name || rows.find(row => row._choice === value)?.name || '' : variant(value)?.name || rows.find(row => String(row.variant) === String(value))?.name || '' } : {}),
         ...(family === 'storno' && spec.product ? { editor: 'tree', nodes: () => stornoProductNodes(state.eligible, state.lookups.categories || [], state.draft?.lines || []), selectParents: false, dropDownMinWidth: 360,
           focusAfterSelect: 'Cant', formatter: value => rows.find(row => String(row.variant) === String(value))?.name || state.eligible.find(row => String(row.variant) === String(value))?.name || '' } : {}),
-        ...(family === 'br' && spec.product ? { editor: 'tree', nodes: () => returnProductNodes(state.eligible, state.draft?.lines || []), selectParents: false, dropDownMinWidth: 360,
+        ...(family === 'br' && spec.product ? { editor: 'tree', nodes: () => returnProductNodes(state.eligible, state.draft?.lines || []), selectParents: true, dropDownMinWidth: 360,
           focusAfterSelect: 'Cant', formatter: value => rows.find(row => String(row.variant) === String(value))?.name || state.eligible.find(row => String(row.variant) === String(value))?.name || '' } : {}),
         ...(family === 'storno' && spec.key === 'IDTVA' ? { formatter: value => state.lookups.vat.find(item => String(item.id) === String(value))?.percent ?? rows.find(row => String(row.IDTVA) === String(value))?.vat_percent ?? '' } : {}),
         ...(spec.mfOnly ? { required: false } : {}) }));
