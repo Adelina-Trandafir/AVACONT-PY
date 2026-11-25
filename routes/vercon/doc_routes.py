@@ -308,8 +308,10 @@ def register(bp, guard, scoped, open_db):
         vctx = scoped('read')
         exclude = documents._int(request.args.get('exclude'))
         with session(False) as cursor:
-            ctx, _ = build(cursor, vctx, 'lista', False)
-            return {'bons': lista.eligible_bons(cursor, ctx, exclude)}
+            ctx, exercise = build(cursor, vctx, 'lista', False)
+            raw_date = request.args.get('date')
+            day = protocol.to_date(raw_date, 'Data listei', exercise) if raw_date is not None else None
+            return {'bons': lista.eligible_bons(cursor, ctx, exclude, day=day)}
 
     @bp.get('/api/vercon/doc/lista/balance')
     @guard('read')
@@ -440,9 +442,9 @@ def register(bp, guard, scoped, open_db):
             targets = [row for row in documents.list_documents(cursor, ctx, 'storno') if not row['annulled']]
         return {'lines': rows, 'documents': targets, 'can_write': not ctx['closed'] and RIGHT['storno'] in g.vercon_operations}
 
-    def recover(cursor, ctx, operation, row_id, data, action):
+    def recover(cursor, ctx, operation, row_id, data, action, *payload):
         key = str(data.get('request_key') or '')[:64]
-        fp = protocol.fingerprint(operation, row_id, data.get('version'), data.get('source'), data.get('target_version'), data.get('reason'))
+        fp = protocol.fingerprint(operation, row_id, data.get('version'), data.get('source'), data.get('target_version'), data.get('reason'), *payload)
         replay = protocol.replayed(cursor, ctx, key, fp) if key else None
         result = replay if replay is not None else action(cursor, repo_of(cursor, ctx), ctx, row_id, data, request_id())
         if key and replay is None:
@@ -472,6 +474,18 @@ def register(bp, guard, scoped, open_db):
         with session(True) as cursor:
             ctx, _ = build(cursor, vctx, 'lista', True)
             result = food_list_portions.update(cursor, repo_of(cursor, ctx), ctx, doc_id, data, request_id())
+            doc = read_document(cursor, ctx, 'lista', doc_id)
+        return {'result': result, 'document': doc}
+
+    @bp.put('/api/vercon/doc/lista/<int:doc_id>/bons')
+    @guard('read')
+    def lista_replace_bons(doc_id):
+        data = body()
+        _need_write('lista')
+        vctx = scoped(RIGHT['lista'], data)
+        with session(True) as cursor:
+            ctx, _ = build(cursor, vctx, 'lista', True)
+            result = recover(cursor, ctx, 'lista.bons_update', doc_id, data, lista.replace_bons, data.get('bons'))
             doc = read_document(cursor, ctx, 'lista', doc_id)
         return {'result': result, 'document': doc}
 
