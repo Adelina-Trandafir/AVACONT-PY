@@ -48,7 +48,7 @@ _DENUMIRE_MAX = 100
 
 _SQL_LISTA = (
     "SELECT S.IdSubunitate, S.Denumire, S.Capitol, S.SursaSector, S.ZecimaleSalarii, S.Implicita, S.Activ, "
-    "       (SELECT COUNT(*) FROM TZ_PlanCont P WHERE P.IdSubunitate = S.IdSubunitate) "
+    "       (SELECT COUNT(*) FROM TZ_PlanCont P WHERE P.SursaSector = S.SursaSector) "
     "  FROM TZ_Subunitati S ORDER BY S.Capitol, S.IdSubunitate"
 )
 
@@ -218,7 +218,7 @@ def delete_subunitate(idsub: int):
         nr = int(cursor.fetchone()[0])
         if nr > 0:
             conn.rollback()
-            return json_utf8({"error": f"Subunitatea nu se poate șterge: planul ei de conturi are {nr} conturi."}, 409)
+            return json_utf8({"error": f"Subunitatea nu se poate șterge: {nr} conturi au fost adăugate în ea."}, 409)
         cursor.execute("DELETE FROM TZ_Subunitati WHERE IdSubunitate = %s", (idsub,))
         conn.commit()
         logger.info("[avacont.subunitati] %s: subunitatea %s stearsa", db_name, idsub)

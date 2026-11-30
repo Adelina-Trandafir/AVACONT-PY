@@ -340,7 +340,7 @@ def _session_deadline(note):
 
 def _live_session():
     """`(token, note, None)` for a live portal session, else `(None, None, <401 response>)`.
-    Does NOT slide the window: the callers decide (everything but /session/check does)."""
+    Callers decide whether to renew the session after validation."""
     token = (request.headers.get(TOKEN_HEADER) or "").strip()
     note = STORE.get_note(token, _NOTE_SESSION) if token else None
     if note is None:
@@ -364,11 +364,11 @@ def _slide(token, note):
     return ttl
 
 
-def require_portal_session(fn):
+def require_portal_session(fn, *, p_renew_session=True):
     """
     Guard for the portal's data routes (slice 0110-06). Sets `g.portal` to
-    {"email", "db_name", "role"} and slides the idle window. A session with no unit opened
-    yet is refused with 409 UNITATE_NEDESCHISA: a data route never runs without a unit.
+    {"email", "db_name", "role"} and renews the idle window by default.
+    A session without an open unit is refused with 409 UNITATE_NEDESCHISA.
     """
     @wraps(fn)
     def wrapper(*args, **kwargs):
@@ -377,7 +377,8 @@ def require_portal_session(fn):
             return refusal
         if not note.get("db_name"):
             return _fail("UNITATE_NEDESCHISA", "Alegeți unitatea.", 409)
-        _slide(token, note)
+        if p_renew_session:
+            _slide(token, note)
         g.portal = {"email": note["email"], "db_name": note["db_name"], "role": note.get("role")}
         return fn(*args, **kwargs)
     return wrapper

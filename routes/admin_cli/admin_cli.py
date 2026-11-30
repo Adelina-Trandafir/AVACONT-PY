@@ -92,6 +92,9 @@ from routes.schema_sync.schema_common import (COMMON_DB, FORBIDDEN_TARGETS, SOUR
 from routes.admin_cli.admin_backup import BACKUP_DIR      # the dump verbs live in admin_backup.py (ME02-02)
 from routes.admin_cli import vercon_bc_delete
 from routes.admin_cli import vercon_oi_golire
+from routes.admin_cli import journal_triggers      # SLICE-JRN1-01: the row journal triggers
+from routes.admin_cli import journal_page          # SLICE-ME07-01: the «Triggere» page of KBotAdmin
+from routes.admin_cli import admin_ops             # SLICE-JRN1-02: the commands that write, in JRN_Operations
 JOURNAL_ACTOR_DEFAULT = "scavatarsoft@gmail.com"
 
 from routes.admin_cli.admin_common import (
@@ -1087,6 +1090,8 @@ def _parser():
     admin_dbview.register(sub)
     from routes.admin_cli import admin_query
     admin_query.register(sub)
+    journal_triggers.register(sub, _block)
+    journal_page.register(sub)
     return parser
 
 
@@ -1098,20 +1103,26 @@ def _emit(payload):
 
 def main(argv=None):
     args = _parser().parse_args(argv)
+    op = admin_ops.begin(args, COMMANDS)     # SLICE-JRN1-02: a command that writes gets its JRN_Operations row
     try:
         _emit({"ok": True, "data": args.fn(args)})
+        admin_ops.end(op, 0, None)
         return 0
     except AdminError as err:
         _emit({"ok": False, "error": str(err)})
+        admin_ops.end(op, 1, str(err))
         return 1
     except SchemaSyncError as err:
         _emit({"ok": False, "error": str(err)})
+        admin_ops.end(op, 1, str(err))
         return 1
     except mysql.connector.Error as err:
         _emit({"ok": False, "error": "Eroare MariaDB [%s]: %s" % (getattr(err, "errno", "?"), err)})
+        admin_ops.end(op, 1, "MariaDB [%s]: %s" % (getattr(err, "errno", "?"), err))
         return 1
     except Exception as err:  # the last wall: a traceback on stdout would break the JSON the caller expects
         _emit({"ok": False, "error": "%s: %s" % (type(err).__name__, err)})
+        admin_ops.end(op, 2, "%s: %s" % (type(err).__name__, err))
         return 2
 
 

@@ -1,13 +1,14 @@
 # routes/avacont/configurari/plan_cont/solduri.py
 """
-Opening balances and cumulated turnovers of the accounts of a subunit (slice AV01-04, table TZ_SoldInitial).
+Opening balances and cumulated turnovers of the accounts a subunit sees: the ones of its sector+source (slice AV01-04; AV04-01; table
+TZ_Solduri_Conturi since ME01-46).
 
-One row per (year, account); the row of the account itself has IdPartener NULL (partner-level balances come with the partners).
+One row per (year, account). The balances of the partners are in their own table (solduri_parteneri.py).
 The window edits the four amounts of one account at a time, in the account's panel or in the balances grid.
 
     GET  /api/avacont/conturi/solduri?subunitate=<id>&an=<year>
         -> 200 { "solduri": [ { "idcont", "sold_debitor", "sold_creditor", "rulaj_debitor", "rulaj_creditor" } ] }
-        Only the accounts of that subunit that HAVE a row for that year; an account without one is zero for the client.
+        Only the accounts of the subunit's sector+source that HAVE a row for that year; an account without one is zero for the client.
 
     POST /api/avacont/conturi/solduri
         { "idcont", "an", "sold_debitor", "sold_creditor", "rulaj_debitor", "rulaj_creditor" }
@@ -64,8 +65,8 @@ def get_solduri():
         cursor = conn.cursor()
         cursor.execute(
             "SELECT S.IdCont, S.SoldDebitor, S.SoldCreditor, S.RulajDebitor, S.RulajCreditor "
-            "  FROM TZ_SoldInitial S JOIN TZ_PlanCont P ON P.IdCont = S.IdCont "
-            " WHERE P.IdSubunitate = %s AND S.An = %s AND S.IdPartener IS NULL", (sub, an))
+            "  FROM TZ_Solduri_Conturi S JOIN TZ_PlanCont P ON P.IdCont = S.IdCont "
+            " WHERE P.SursaSector = (SELECT SursaSector FROM TZ_Subunitati WHERE IdSubunitate = %s) AND S.An = %s", (sub, an))
         lista = [{"idcont": int(r[0]), "sold_debitor": float(r[1]), "sold_creditor": float(r[2]),
                   "rulaj_debitor": float(r[3]), "rulaj_creditor": float(r[4])} for r in cursor.fetchall()]
         logger.info("[avacont.solduri] %s: subunitatea %s, %s, %s randuri", db_name, sub, an, len(lista))
@@ -112,8 +113,8 @@ def post_sold():
             conn.rollback()
             return json_utf8({"error": "Contul nu mai există."}, 404)
         cursor.execute(
-            "INSERT INTO TZ_SoldInitial (An, IdCont, IdPartener, SoldDebitor, SoldCreditor, RulajDebitor, RulajCreditor) "
-            "VALUES (%s, %s, NULL, %s, %s, %s, %s) "
+            "INSERT INTO TZ_Solduri_Conturi (An, IdCont, SoldDebitor, SoldCreditor, RulajDebitor, RulajCreditor) "
+            "VALUES (%s, %s, %s, %s, %s, %s) "
             "ON DUPLICATE KEY UPDATE SoldDebitor = VALUES(SoldDebitor), SoldCreditor = VALUES(SoldCreditor), "
             "RulajDebitor = VALUES(RulajDebitor), RulajCreditor = VALUES(RulajCreditor)",
             (an, idcont, valori["sold_debitor"], valori["sold_creditor"], valori["rulaj_debitor"], valori["rulaj_creditor"]))

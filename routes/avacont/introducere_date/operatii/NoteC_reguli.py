@@ -122,8 +122,8 @@ def ajusteaza_data(data, inchidere, an_lucru):
 # ---------------------------------------------------------------------------------------------
 def cont_pentru(cursor, id_subunitate, cont, analitic, clsf_f, clsf_e):
     """Resolve a template account only when the chart yields one compatible IdCont."""
-    cursor.execute("SELECT p.IdCont FROM TZ_PlanCont p JOIN TZ_Subunitati s ON s.IdSubunitate = p.IdSubunitate AND s.SursaSector = p.SursaSector "
-                   "WHERE p.IdSubunitate = %s AND p.Cont = %s AND COALESCE(p.Analitic, '') = %s AND p.Activ = 1 "
+    cursor.execute("SELECT p.IdCont FROM TZ_PlanCont p JOIN TZ_Subunitati s ON s.SursaSector = p.SursaSector "
+                   "WHERE s.IdSubunitate = %s AND p.Cont = %s AND COALESCE(p.Analitic, '') = %s AND p.Activ = 1 "
                    "AND (p.ClsfF IS NULL OR p.ClsfF = %s) AND (p.ClsfE IS NULL OR p.ClsfE = %s)", (id_subunitate, cont, analitic or "", clsf_f, clsf_e))
     rows = cursor.fetchall()
     if not rows:
@@ -158,9 +158,11 @@ def conturi_nepotrivite(cursor, ids_cont, clsf_f, clsf_e):
 
 
 def cont_din_subunitate(cursor, id_cont, id_subunitate):
-    cursor.execute("SELECT IdSubunitate, Activ FROM TZ_PlanCont WHERE IdCont = %s", (id_cont,))
+    """Refuses an account the subunit does not see: a subunit sees the accounts of its sector+source (slice AV04-01)."""
+    cursor.execute("SELECT p.Activ FROM TZ_PlanCont p JOIN TZ_Subunitati s ON s.SursaSector = p.SursaSector "
+                   "WHERE p.IdCont = %s AND s.IdSubunitate = %s", (id_cont, id_subunitate))
     row = cursor.fetchone()
-    if row is None or row["IdSubunitate"] != id_subunitate or not row["Activ"]:
+    if row is None or not row["Activ"]:
         raise NoteCEroare("Un cont al operației nu aparține planului de conturi al subunității.", "CONT_STRAIN")
 
 

@@ -1,8 +1,8 @@
 # routes/avacont/configurari/plan_cont/solduri_parteneri.py
 """
-Opening balances of the PARTNERS (slice AV01-08, table TZ_SoldInitial with IdPartener set; the Access `ParteneriSI`).
+Opening balances of the PARTNERS (slice AV01-08; table TZ_Solduri_Parteneri since ME01-46; the Access `ParteneriSI`).
 
-The balances of the account itself (IdPartener NULL) are in solduri.py. Here one partner has one row per (year, account); the account is any
+The balances of the account itself are in solduri.py. Here one partner has one row per (year, account); the account is any
 account of the chart of ANY subunit of the unit (the partner window lists them all). The window edits the whole list of a partner at once.
 
     GET  /api/avacont/parteneri/conturi
@@ -83,7 +83,7 @@ def get_parteneri_cu_solduri():
     try:
         conn = get_kbot_connection(db_name)
         cursor = conn.cursor()
-        cursor.execute("SELECT DISTINCT IdPartener FROM TZ_SoldInitial WHERE An = %s AND IdPartener IS NOT NULL", (an,))
+        cursor.execute("SELECT DISTINCT IdPartener FROM TZ_Solduri_Parteneri WHERE An = %s", (an,))
         lista = [int(r[0]) for r in cursor.fetchall()]
         logger.info("[avacont.solduri_parteneri] %s: %s, %s parteneri cu solduri", db_name, an, len(lista))
         return json_utf8({"parteneri": lista}, 200)
@@ -111,7 +111,7 @@ def get_solduri_partener():
         cursor.execute(
             "SELECT S.IdCont, P.SimbolCont, P.Denumire, U.Capitol, "
             "       S.SoldDebitor, S.SoldCreditor, S.RulajDebitor, S.RulajCreditor, D.DENUMIRE "
-            "  FROM TZ_SoldInitial S JOIN TZ_PlanCont P ON P.IdCont = S.IdCont "
+            "  FROM TZ_Solduri_Parteneri S JOIN TZ_PlanCont P ON P.IdCont = S.IdCont "
             "  JOIN TZ_Subunitati U ON U.IdSubunitate = P.IdSubunitate "
             + _SINTETIC_JOIN
             + " WHERE S.IdPartener = %s AND S.An = %s ORDER BY U.Capitol, P.SimbolCont", (partener, an))
@@ -185,7 +185,7 @@ def post_solduri_partener():
                 conn.rollback()
                 return json_utf8({"error": "Un cont din listă nu mai există."}, 404)
             cursor.execute(
-                "INSERT INTO TZ_SoldInitial (An, IdCont, IdPartener, SoldDebitor, SoldCreditor, RulajDebitor, RulajCreditor) "
+                "INSERT INTO TZ_Solduri_Parteneri (An, IdCont, IdPartener, SoldDebitor, SoldCreditor, RulajDebitor, RulajCreditor) "
                 "VALUES (%s, %s, %s, %s, %s, %s, %s) "
                 "ON DUPLICATE KEY UPDATE SoldDebitor = VALUES(SoldDebitor), SoldCreditor = VALUES(SoldCreditor), "
                 "RulajDebitor = VALUES(RulajDebitor), RulajCreditor = VALUES(RulajCreditor)",
@@ -195,10 +195,10 @@ def post_solduri_partener():
         if de_scris:
             marcaje = ", ".join(["%s"] * len(de_scris))
             cursor.execute(
-                f"DELETE FROM TZ_SoldInitial WHERE IdPartener = %s AND An = %s AND IdCont NOT IN ({marcaje})",
+                f"DELETE FROM TZ_Solduri_Parteneri WHERE IdPartener = %s AND An = %s AND IdCont NOT IN ({marcaje})",
                 (partener, an, *[c for c, _ in de_scris]))
         else:
-            cursor.execute("DELETE FROM TZ_SoldInitial WHERE IdPartener = %s AND An = %s", (partener, an))
+            cursor.execute("DELETE FROM TZ_Solduri_Parteneri WHERE IdPartener = %s AND An = %s", (partener, an))
         conn.commit()
         logger.info("[avacont.solduri_parteneri] %s: partenerul %s, %s salvat (%s randuri)", db_name, partener, an, len(de_scris))
         return json_utf8({"randuri": len(de_scris)}, 200)

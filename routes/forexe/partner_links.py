@@ -178,7 +178,12 @@ _SQL_IND_BY_ID = (
     " WHERE I.IdLegInd = %s AND L.CodFiscal = %s"
 )
 _SQL_IND_DELETE = "DELETE FROM Parteneri_Angajamente_Indicatori WHERE IdLegInd = %s"
-_SQL_IND_UPDATE = "UPDATE Parteneri_Angajamente_Indicatori SET CodInd = %s, ContBancar = %s WHERE IdLegInd = %s"
+_SQL_IND_UPDATE = (
+    "UPDATE Parteneri_Angajamente_Indicatori SET IdLegAng = %s, CodAI = %s, CodInd = %s, ContBancar = %s WHERE IdLegInd = %s"
+)
+_SQL_IND_PARK = "UPDATE Parteneri_Angajamente_Indicatori SET CodAI = %s WHERE IdLegInd = %s"
+_SQL_IND_IDS_OF_LINK = "SELECT IdLegInd FROM Parteneri_Angajamente_Indicatori WHERE IdLegAng = %s"
+_SQL_LINK_RENAME = "UPDATE Parteneri_Angajamente SET CodAng = %s WHERE IdLegAng = %s AND CodFiscal = %s"
 _SQL_IND_UPSERT = (
     "INSERT INTO Parteneri_Angajamente_Indicatori (IdLegAng, CodAI, CodInd, ContBancar) VALUES (%s, %s, %s, %s) "
     "ON DUPLICATE KEY UPDATE CodInd = VALUES(CodInd), ContBancar = VALUES(ContBancar)"
@@ -234,6 +239,33 @@ def _as_int(value):
         return None
 
 
+def _rename_links(cursor, cf: str, prepared) -> None:
+    """A link whose rows all took another angajament code is renamed in place (IdLegAng kept) when that code has no link of the supplier
+    yet. A link that holds an indicator the grid did not send is left alone: only the rows move away from it."""
+    by_leg = {}
+    for p in prepared:
+        if p["old_leg"]:
+            by_leg.setdefault(p["old_leg"], []).append(p)
+    pending = {}
+    for leg, group in by_leg.items():
+        cursor.execute(_SQL_LINK_OF, (leg, cf))
+        link = cursor.fetchone()
+        if link is None or any(p["cod_ang"].lower() == _text(link["CodAng"]).lower() for p in group):
+            continue
+        cursor.execute(_SQL_IND_IDS_OF_LINK, (leg,))
+        if {int(r["IdLegInd"]) for r in cursor.fetchall()} <= {p["id"] for p in group if p["id"]}:
+            pending[leg] = group[0]["cod_ang"]
+    renamed = True
+    while pending and renamed:   # a chain (A takes the code B leaves) frees the codes one after another
+        renamed = False
+        for leg, cod_ang in list(pending.items()):
+            cursor.execute(_SQL_LINK_ID, (cf, cod_ang))
+            if cursor.fetchone() is None:
+                cursor.execute(_SQL_LINK_RENAME, (cod_ang, leg, cf))
+                del pending[leg]
+                renamed = True
+
+
 def save_codes(cursor, cf: str, rows, deleted_inds, deleted_legs) -> None:
     """
     Writes the «Coduri angajament» of the supplier with the normalized CodFiscal `cf`, inside the caller's transaction.
@@ -243,7 +275,13 @@ def save_codes(cursor, cf: str, rows, deleted_inds, deleted_legs) -> None:
     deleted_legs  IdLegAng of saved links with no indicator removed in the window
 
     Everything touched is checked against `cf`: an id of another supplier is ignored (deletes) or refused (rows).
-    A link left with no indicator by the window's changes is deleted, unless a row of the grid still names it.
+
+    Slice AV04-01 -- data is never changed by deleting it and creating it again:
+      * a saved row the window changed is UPDATED on its own key (IdLegInd), whatever changed (angajament, indicator, bank account);
+      * an angajament code changed on every row of a link renames the link (IdLegAng kept) when the new code has no link yet; otherwise
+        the rows move, with their own keys, to the link of the new code;
+      * only what the operator removed is deleted: a row removed in the window, an indicator whose code was cleared, a link left with
+        no indicator that no row of the grid names any more.
     """
     if not isinstance(rows, list):
         raise LinkRefused("Lista codurilor de angajament nu are forma așteptată.")
@@ -264,9 +302,10 @@ def save_codes(cursor, cf: str, rows, deleted_inds, deleted_legs) -> None:
     for raw_id in deleted_legs:
         cursor.execute(_SQL_LINK_DELETE_EMPTY, (int(raw_id), cf))
 
-    # Pass 1: validate every row and remove the old identity of the rows that change it, so two rows may swap codes.
+    # Pass 1: read and check every row; nothing is written yet.
     prepared = []
     seen = set()
+    seen_ids = set()
     final_angs = set()
     for index, row in enumerate(rows, start=1):
         if not isinstance(row, dict):
@@ -283,35 +322,59 @@ def save_codes(cursor, cf: str, rows, deleted_inds, deleted_legs) -> None:
         seen.add(key)
         final_angs.add(cod_ang.lower())
 
-        keep_in_place = None
-        old_ind = _as_int(row.get("id"))
-        old_leg = _as_int(row.get("id_leg"))
-        if old_ind:
-            cursor.execute(_SQL_IND_BY_ID, (old_ind, cf))
+        id_ind = _as_int(row.get("id"))
+        old_ai, old_leg = "", None
+        if id_ind:
+            if id_ind in seen_ids:
+                raise LinkRefused(f"Codurile de angajament, rândul {index}: același rând este trimis de două ori.")
+            seen_ids.add(id_ind)
+            cursor.execute(_SQL_IND_BY_ID, (id_ind, cf))
             old = cursor.fetchone()
             if old is None:
                 raise LinkRefused(f"Codurile de angajament, rândul {index}: rândul nu mai există în baza de date "
                                   f"(a fost schimbat în altă parte). Reîncărcați partenerul.")
-            same = (_text(old["CodAng"]).lower() == cod_ang.lower() and cod_ind
-                    and _text(old["CodAI"]).lower() == cod_ai(cod_ang, cod_ind).lower())
-            if same:
-                keep_in_place = old_ind
-            else:
-                cursor.execute(_SQL_IND_DELETE, (old_ind,))
-                touched.add(int(old["IdLegAng"]))
-        elif old_leg:
+            old_ai, old_leg = _text(old["CodAI"]), int(old["IdLegAng"])
+        else:
+            leg_id = _as_int(row.get("id_leg"))
+            if leg_id:
+                cursor.execute(_SQL_LINK_OF, (leg_id, cf))
+                if cursor.fetchone() is not None:
+                    old_leg = leg_id
+        if old_leg:
             touched.add(old_leg)
-        prepared.append((cod_ang, cod_ind, cont, keep_in_place))
+        prepared.append({"index": index, "cod_ang": cod_ang, "cod_ind": cod_ind, "cont": cont, "id": id_ind, "old_ai": old_ai,
+                         "old_leg": old_leg})
+
+    # An indicator whose code the operator cleared goes: the row stays as the angajament alone.
+    for p in prepared:
+        if p["id"] and not p["cod_ind"]:
+            cursor.execute(_SQL_IND_DELETE, (p["id"],))
+
+    _rename_links(cursor, cf, prepared)
+
+    # Two rows may swap codes: every indicator that changes its code is first parked under a code of its own.
+    for p in prepared:
+        if p["id"] and p["cod_ind"] and p["old_ai"].lower() != cod_ai(p["cod_ang"], p["cod_ind"]).lower():
+            cursor.execute(_SQL_IND_PARK, ("~%d" % p["id"], p["id"]))
 
     # Pass 2: the links and indicators the grid shows.
-    for cod_ang, cod_ind, cont, keep_in_place in prepared:
-        cursor.execute(_SQL_LINK_UPSERT, (cf, cod_ang))
-        cursor.execute(_SQL_LINK_ID, (cf, cod_ang))
+    for p in prepared:
+        cursor.execute(_SQL_LINK_UPSERT, (cf, p["cod_ang"]))
+        cursor.execute(_SQL_LINK_ID, (cf, p["cod_ang"]))
         leg = int(cursor.fetchone()["IdLegAng"])
-        if keep_in_place:
-            cursor.execute(_SQL_IND_UPDATE, (cod_ind, cont or None, keep_in_place))
-        elif cod_ind:
-            cursor.execute(_SQL_IND_UPSERT, (leg, cod_ai(cod_ang, cod_ind), cod_ind, cont or None))
+        if not p["cod_ind"]:
+            continue
+        key = cod_ai(p["cod_ang"], p["cod_ind"])
+        if not p["id"]:
+            cursor.execute(_SQL_IND_UPSERT, (leg, key, p["cod_ind"], p["cont"] or None))
+            continue
+        try:
+            cursor.execute(_SQL_IND_UPDATE, (leg, key, p["cod_ind"], p["cont"] or None, p["id"]))
+        except Exception as ex:
+            if getattr(ex, "errno", None) == 1062:   # a row the window did not show already has this code
+                raise LinkRefused(f"Codurile de angajament, rândul {p['index']}: {key} există deja (a fost adăugat în altă parte). "
+                                  f"Reîncărcați partenerul.") from ex
+            raise
 
     for leg in touched:
         cursor.execute(_SQL_LINK_OF, (leg, cf))

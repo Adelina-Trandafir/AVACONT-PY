@@ -13,6 +13,7 @@ The family, each file one job (all named NoteC_*):
     NoteC_contari              the save of the «Contari» of received e-invoices (evidence and payment)
     NoteC_contari_calcul       what the «Contari» page shows before the save, and what an invoice already has
     NoteC_contari_ajutatoare   the helpers of the «Contari»
+    NoteC_salarii              what the save of a pay roll does to the operations booked on its rows (slice AV03-03)
 This file only gathers their names: NoteC.X works for every X of the family.
 """
 from .NoteC_tranzactie import (  # noqa: F401
@@ -31,6 +32,8 @@ from .NoteC_contari import (  # noqa: F401
     date_unitate, plata_e_facturi, salveaza_contari)
 from .NoteC_diverse import (  # noqa: F401
     salveaza_operatii_diverse)
+from .NoteC_salarii import (  # noqa: F401
+    verifica_operatie_salarii, modifica_operatii_salarii)
 from .NoteC_facturi_plati import (  # noqa: F401
     salveaza_facturi_plati)
 from .NoteC_editor import (  # noqa: F401

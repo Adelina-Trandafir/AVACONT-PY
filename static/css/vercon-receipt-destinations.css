@@ -16,6 +16,10 @@
 .vc-receipt-accounts [aria-disabled="true"] { pointer-events: none; opacity: .6; }
 .vc-page .vc-receipt-product-account { box-sizing: border-box; padding: 12px; background: var(--card); color: var(--ink); }
 .vc-receipt-product-account .vc-field { display: flex; flex-direction: column; gap: 8px; margin-top: 12px; }
+@media (min-width: 801px) {
+  .vc-doc--nir.is-adding .vc-doc__header--allocation .vc-field:is([data-field="NrFact"], [data-field="DataFc"]) { grid-column: 2; }
+  .vc-doc--nir.is-adding .vc-doc__header--allocation .vc-field:is([data-field="Numar"], [data-field="Data"]) { grid-column: 3; }
+}
 @media(max-width:800px) {
   .vc-page .vc-doc__header--nir.vc-doc__header--allocation { grid-template-columns: repeat(2,minmax(0,1fr)); }
   .vc-doc__header--allocation .vc-field[data-field] { grid-column: auto; grid-row: auto; }

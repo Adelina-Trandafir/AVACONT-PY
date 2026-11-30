@@ -119,7 +119,8 @@ def _require_safe_schema(conn, db):
     if len(tables) != 5 or any(r['engine'] != 'InnoDB' for r in tables):
         raise AdminError('Ștergerea cere tabele InnoDB pentru antet, poziții, gestiune, exercițiu și Jurnal.')
     if _rows(conn, "SELECT 1 FROM information_schema.TRIGGERS WHERE EVENT_OBJECT_SCHEMA=%s "
-             "AND EVENT_OBJECT_TABLE IN ('VC_Iesiri_H','VC_Iesiri') AND EVENT_MANIPULATION='DELETE' LIMIT 1", (db,)):
+             "AND EVENT_OBJECT_TABLE IN ('VC_Iesiri_H','VC_Iesiri') AND EVENT_MANIPULATION='DELETE' "
+             "AND TRIGGER_NAME NOT LIKE 'trg\\_jrn\\_%' LIMIT 1", (db,)):   # JRN1-01: the row journal only copies the row
         raise AdminError('Există un declanșator de ștergere pe tabelele bonului. Ștergerea a fost oprită.')
 
     # Foreign keys with write side effects must match the scoped relations covered by this command.

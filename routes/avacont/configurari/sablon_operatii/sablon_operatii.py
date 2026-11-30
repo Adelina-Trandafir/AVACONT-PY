@@ -5,16 +5,16 @@ button OCI, form Operatii2020). Named SablonOperatii by the operator (27.10.2026
 
 A template = a HEADER (journal, type M/A, kind E/P/A, explanation, department, payment text, classification key) + LINES (debit account, credit account,
 who the partner is on each side, three flags). The accounts of a line are BASE accounts (AVACONT_COMUN.DefaCont); the full account is composed when the
-template is used (stage 2). The sector+source of a template is the one of its journal: the window shows the templates whose journal has the sector+source of the
-title bar, or all of them on «Toate». Since AV01-18 a template also belongs to a SUBUNIT (`idsubunitate`; as in Access nothing is common between subunits for
-now): the window shows the ones of the subunit in force, and the server refuses a subunit whose sector+source is not the one of the journal.
+template is used (stage 2). A template belongs to a SUBUNIT (`idsubunitate`, AV01-18; as in Access nothing is common between subunits for now) and its
+sector+source is the one of that subunit: the window shows the ones of the subunit in force. A journal has no sector+source (slice AV04-01): every journal can be
+chosen on every template.
 
     GET  /api/avacont/sabloane-operatii
         -> 200 { "sabloane": [ { "idsablon", "idjurnal", "idsubunitate", "tip", "fel", "explicatie", "compartiment", "felop", "cheie",
                                  "linii": [ { "idlinie", "forma", "contdebit", "contcredit", "partdebitmod", "idpartdebit",
                                               "partcreditmod", "idpartcredit", "pa", "ordonantare", "chelt",
-                                              "idclsf", "analiticdebit", "analiticcredit" } ] } ],
-                 "jurnale":   [ { "idjurnal", "sursasector", "cod", "denumire" } ],
+                                              "idclsf", "analiticdebit", "analiticcredit", "areoperatii" } ] } ],
+                 "jurnale":   [ { "idjurnal", "cod", "denumire" } ],
                  "conturi":   [ { "simbol", "denumire" } ],
                  "conturi_plan": [ { "ss", "simbol", "cont", "analitic", "clsff", "clsfe", "denumire" } ],
                  "clsf":      [ { "idclsf", "clsf", "clsff", "clsfe", "ss", "capitol", "articol", "alineat", "denumire" } ],
@@ -22,18 +22,24 @@ now): the window shows the ones of the subunit in force, and the server refuses 
                  "clasificatii": [ { "cheie", "ss", "forme": [ "04.02", ... ] } ],
                  "nume_clsfe": [ { "cod", "denumire" } ] }
         "clasificatii" = the keys (ClsfX) the tree of type M hangs templates on; "nume_clsfe" = the names of the economic titles / articles / paragraphs
-        (DefaClsfE) the tree shows. Every template of the unit database (the window filters by the journal's sector+source), plus the lists its combos need.
+        (DefaClsfE) the tree shows. Every template of the unit database (the window filters by subunit), plus the lists its combos need.
         "conturi_plan" = the chart of accounts of the unit (slice AV01-17): one row per symbol and sector+source, with the analytic and, for an account tied to a
         classification, its functional (ClsfF = chapter + form) and economic (ClsfE = article + paragraph) part; the line combos list these. A line keeps the BASE
         account (contdebit / contcredit) plus the analytic (analiticdebit / analiticcredit); "idclsf" links the line to its classification (Clasificatii.IDClsf):
-        type A sends it per line (null = none), type M gets it from the server (key of the template + form of the line + sector+source of the journal).
+        type A sends it per line (null = none), type M gets it from the server (key of the template + form of the line + sector+source of the subunit).
         "clsf" = every concrete classification of the unit, for the combo of a line of type A.
 
     POST /api/avacont/sabloane-operatii
         { "sabloane": [ { "idsablon": n | null, ...header..., "linii": [ ...lines... ] } ], "sterse": [ idsablon, ... ] }
         -> 200 { "sabloane": n }.  ONE transaction: the templates in "sterse" are deleted, then every template sent is updated (idsablon given) or
-        inserted (idsablon null) together with ALL its lines (the lines of an updated template are replaced). Only the templates the window changed are
-        sent. 400 for an invalid template (the message names it), 409 for a template that is used and cannot be deleted.
+        inserted (idsablon null) together with ALL its lines. Only the templates the window changed are sent. Slice AV04-01: data is never changed by
+        deleting it and creating it again, so a line that has "idlinie" is UPDATED and keeps its key, a line without one is inserted and only a line of
+        the template that the request no longer has is deleted. A line that has operations (TZ_Oper.IdSablonLinie) can be changed, never deleted; the
+        operations keep their own debit and credit. 400 for an invalid template (the message names it), 409 for a template or a line that is used and
+        cannot be deleted, or for a line that is not in the template any more.
+        "areoperatii" (GET) = the line has operations.
+
+"partdebitmod" / "partcreditmod" = "OPERATIE", "FIX" or null (no partner; slice AV03-11), in both directions.
 
 Rules checked here (operator, 27.10.2026): type M = a classification key + a partner on ONE side (none on the other); type A = anything else, the key may
 be empty. A template needs at least one line. The fixed partner (FIX) needs a partner; the flags need a classification (type M: the key; type A: the
@@ -58,7 +64,7 @@ logger = logging.getLogger(__name__)
 _CHEIE = re.compile(r"^[0-9X.]{1,30}$")
 _FORMA = re.compile(r"^[0-9]{2}\.[0-9]{2}$")
 _ANALITIC = re.compile(r"^[0-9A-Z_]{1,10}$")
-_MODURI = ("NIMIC", "OPERATIE", "FIX")
+_MODURI = ("OPERATIE", "FIX")  # no partner = null (slice AV03-11)
 
 
 @avacont_bp.route("/api/avacont/sabloane-operatii", methods=["GET"])
@@ -77,6 +83,8 @@ def get_sabloane_operatii():
             sabloane[int(r[0])] = {"idsablon": int(r[0]), "idjurnal": int(r[1]), "tip": r[2], "fel": r[3], "explicatie": r[4] or "",
                                    "compartiment": r[5] or "", "felop": r[6] or "", "cheie": r[7] or "",
                                    "idsubunitate": int(r[8]) if r[8] is not None else None, "linii": []}
+        cursor.execute("SELECT DISTINCT IdSablonLinie FROM TZ_Oper WHERE IdSablonLinie IS NOT NULL")
+        folosite = {int(r[0]) for r in cursor.fetchall()}
         cursor.execute("SELECT IdLinie, IdSablon, Forma, ContDebit, ContCredit, PartDebitMod, IdPartDebit, PartCreditMod, IdPartCredit, "
                        "       PA, Ordonantare, Chelt, IdClsf, AnaliticDebit, AnaliticCredit "
                        "  FROM TZ_SablonOperatiiLinie ORDER BY IdSablon, Forma, IdLinie")
@@ -89,9 +97,10 @@ def get_sabloane_operatii():
                 "partdebitmod": r[5], "idpartdebit": int(r[6]) if r[6] is not None else None,
                 "partcreditmod": r[7], "idpartcredit": int(r[8]) if r[8] is not None else None,
                 "pa": bool(r[9]), "ordonantare": bool(r[10]), "chelt": bool(r[11]),
-                "idclsf": int(r[12]) if r[12] is not None else None, "analiticdebit": r[13] or "", "analiticcredit": r[14] or ""})
-        cursor.execute("SELECT IdJurnal, SursaSector, Cod, Denumire FROM TZ_Jurnale ORDER BY SursaSector, Cod")
-        jurnale = [{"idjurnal": int(r[0]), "sursasector": r[1], "cod": r[2], "denumire": r[3] or ""} for r in cursor.fetchall()]
+                "idclsf": int(r[12]) if r[12] is not None else None, "analiticdebit": r[13] or "", "analiticcredit": r[14] or "",
+                "areoperatii": int(r[0]) in folosite})
+        cursor.execute("SELECT IdJurnal, Cod, Denumire FROM TZ_Jurnale ORDER BY Cod")
+        jurnale = [{"idjurnal": int(r[0]), "cod": r[1], "denumire": r[2] or ""} for r in cursor.fetchall()]
         cursor.execute("SELECT Simbol, DENUMIRE FROM AVACONT_COMUN.DefaCont ORDER BY Simbol")
         conturi = [{"simbol": int(r[0]), "denumire": r[1] or ""} for r in cursor.fetchall()]
         # Every concrete classification (one row of Clasificatii): what the classification combo of a line of type A offers, and what IdClsf points at.
@@ -152,9 +161,9 @@ def _valideaza_linie(sablon: dict, nr: int, brut):
         return None, f"{nume}: forma trebuie să fie de felul 04.02."
     if cont_debit is None or cont_credit is None:
         return None, f"{nume}: alegeți contul debitor și contul creditor."
-    mod_debit = str(brut.get("partdebitmod") or "NIMIC").strip().upper()
-    mod_credit = str(brut.get("partcreditmod") or "NIMIC").strip().upper()
-    if mod_debit not in _MODURI or mod_credit not in _MODURI:
+    mod_debit = str(brut.get("partdebitmod") or "").strip().upper() or None
+    mod_credit = str(brut.get("partcreditmod") or "").strip().upper() or None
+    if any(m is not None and m not in _MODURI for m in (mod_debit, mod_credit)):
         return None, f"{nume}: partenerul trebuie să fie «fără», «al operației» sau «fix»."
     if mod_debit == "FIX" and id_part_debit is None:
         return None, f"{nume}: alegeți partenerul fix de la debit."
@@ -164,14 +173,14 @@ def _valideaza_linie(sablon: dict, nr: int, brut):
         id_part_debit = None
     if mod_credit != "FIX":
         id_part_credit = None
-    if sablon["tip"] == "M" and (mod_debit != "NIMIC") == (mod_credit != "NIMIC"):
+    if sablon["tip"] == "M" and (mod_debit is not None) == (mod_credit is not None):
         return None, (f"{nume}: o operație cu clasificație are partener pe o singură parte "
                       "(debit sau credit), nu pe amândouă și nu pe niciuna.")
     analitic_debit = str(brut.get("analiticdebit") or "").strip().upper()
     analitic_credit = str(brut.get("analiticcredit") or "").strip().upper()
     if (analitic_debit and not _ANALITIC.match(analitic_debit)) or (analitic_credit and not _ANALITIC.match(analitic_credit)):
         return None, f"{nume}: analiticul poate avea doar cifre, litere mari și _ (cel mult 10 caractere)."
-    # The classification of the line is sent by type A only; type M gets it from the server (key of the template + form + journal).
+    # The classification of the line is sent by type A only; type M gets it from the server (key of the template + form + subunit).
     id_clsf = id_clsf if sablon["tip"] == "A" else None
     pa = bool(brut.get("pa"))
     ordonantare = bool(brut.get("ordonantare"))
@@ -268,10 +277,10 @@ def _valideaza(corp: dict):
 
 def _verifica_referinte(cursor, sabloane):
     """The error message for the first journal / account / partner a template points at that does not exist; None when all exist."""
-    cursor.execute("SELECT IdJurnal, SursaSector FROM TZ_Jurnale")
-    jurnale = {int(r[0]): r[1] for r in cursor.fetchall()}
-    cursor.execute("SELECT IdSubunitate, SursaSector FROM TZ_Subunitati")
-    subunitati = {int(r[0]): r[1] for r in cursor.fetchall()}
+    cursor.execute("SELECT IdJurnal FROM TZ_Jurnale")
+    jurnale = {int(r[0]) for r in cursor.fetchall()}
+    cursor.execute("SELECT IdSubunitate FROM TZ_Subunitati")
+    subunitati = {int(r[0]) for r in cursor.fetchall()}
     cursor.execute("SELECT Simbol FROM AVACONT_COMUN.DefaCont")
     conturi = {int(r[0]) for r in cursor.fetchall()}
     cursor.execute("SELECT IdPartener FROM Parteneri")
@@ -285,8 +294,6 @@ def _verifica_referinte(cursor, sabloane):
             return f"Șablonul «{s['explicatie']}»: jurnalul ales nu există."
         if s["idsubunitate"] not in subunitati:
             return f"Șablonul «{s['explicatie']}»: subunitatea aleasă nu există."
-        if subunitati[s["idsubunitate"]] != jurnale[s["idjurnal"]]:
-            return f"Șablonul «{s['explicatie']}»: sursa subunității nu este sursa jurnalului ales."
         for l in s["linii"]:
             if l["idclsf"] is not None and l["idclsf"] not in clasificatii:
                 return f"Șablonul «{s['explicatie']}»: o clasificație aleasă nu mai există."
@@ -298,6 +305,52 @@ def _verifica_referinte(cursor, sabloane):
             for part in (l["idpartdebit"], l["idpartcredit"]):
                 if part is not None and part not in parteneri:
                     return f"Șablonul «{s['explicatie']}»: un partener fix ales nu mai există."
+    return None
+
+
+def _rand_citit(forma, cont_debit, analitic_debit, cont_credit, analitic_credit):
+    """A stored line as the operator reads it, for a message: «debit 4010100 / credit 4620109.01, forma 04.02»."""
+    debit = f"{cont_debit}.{analitic_debit}" if analitic_debit else str(cont_debit)
+    credit = f"{cont_credit}.{analitic_credit}" if analitic_credit else str(cont_credit)
+    return f"debit {debit} / credit {credit}" + (f", forma {forma}" if forma else "")
+
+
+def _scrie_linii(cursor, s):
+    """Writes the lines of one template (inside the caller's transaction) without ever deleting a line to write it again: a line that has its key is
+    updated, a new one is inserted, a stored line the request no longer has is deleted. Returns None or a (message, status) pair."""
+    cursor.execute("SELECT IdLinie, Forma, ContDebit, AnaliticDebit, ContCredit, AnaliticCredit FROM TZ_SablonOperatiiLinie "
+                   "WHERE IdSablon = %s FOR UPDATE", (s["idsablon"],))
+    vechi = {int(r[0]): r[1:] for r in cursor.fetchall()}
+    trimise = [l["idlinie"] for l in s["linii"] if l["idlinie"] is not None]
+    if len(trimise) != len(set(trimise)) or any(i not in vechi for i in trimise):
+        return (f"Șablonul «{s['explicatie']}»: un rând nu mai este în șablon (l-a schimbat altcineva). Reîncărcați șabloanele.", 409)
+    for idlinie in sorted(set(vechi) - set(trimise)):
+        try:
+            cursor.execute("DELETE FROM TZ_SablonOperatiiLinie WHERE IdLinie = %s AND IdSablon = %s", (idlinie, s["idsablon"]))
+        except mysql.connector.Error as e:
+            if e.errno == errorcode.ER_ROW_IS_REFERENCED_2:
+                return (f"Șablonul «{s['explicatie']}», rândul {_rand_citit(*vechi[idlinie])}: are operații înregistrate și nu se poate șterge.", 409)
+            raise
+    for l in s["linii"]:
+        if s["tip"] == "M" and s["cheie"] and l["forma"]:
+            # Type M: the classification of the line is the key of the template with the form of the line, in the sector+source of the subunit.
+            cursor.execute("SELECT IDClsf FROM Clasificatii WHERE ClsfX = %s AND Subcapitol = %s "
+                           "AND SS = (SELECT SursaSector FROM TZ_Subunitati WHERE IdSubunitate = %s) ORDER BY IDClsf LIMIT 1",
+                           (s["cheie"], l["forma"], s["idsubunitate"]))
+            gasit = cursor.fetchone()
+            l["idclsf"] = int(gasit[0]) if gasit else None
+        valori = (l["forma"], l["contdebit"], l["contcredit"], l["partdebitmod"], l["idpartdebit"], l["partcreditmod"], l["idpartcredit"],
+                  int(l["pa"]), int(l["ordonantare"]), int(l["chelt"]), l["idclsf"], l["analiticdebit"], l["analiticcredit"])
+        if l["idlinie"] is None:
+            cursor.execute(
+                "INSERT INTO TZ_SablonOperatiiLinie (IdSablon, Forma, ContDebit, ContCredit, PartDebitMod, IdPartDebit, PartCreditMod, IdPartCredit, "
+                "PA, Ordonantare, Chelt, IdClsf, AnaliticDebit, AnaliticCredit) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)",
+                (s["idsablon"],) + valori)
+        else:
+            cursor.execute(
+                "UPDATE TZ_SablonOperatiiLinie SET Forma = %s, ContDebit = %s, ContCredit = %s, PartDebitMod = %s, IdPartDebit = %s, PartCreditMod = %s, "
+                "IdPartCredit = %s, PA = %s, Ordonantare = %s, Chelt = %s, IdClsf = %s, AnaliticDebit = %s, AnaliticCredit = %s "
+                "WHERE IdLinie = %s AND IdSablon = %s", valori + (l["idlinie"], s["idsablon"]))
     return None
 
 
@@ -352,20 +405,10 @@ def post_sabloane_operatii():
                     if not cursor.fetchone():
                         rollback(conn)
                         return json_utf8({"error": f"Șablonul «{s['explicatie']}» nu mai există (l-a șters altcineva)."}, 404)
-                cursor.execute("DELETE FROM TZ_SablonOperatiiLinie WHERE IdSablon = %s", (s["idsablon"],))
-            for l in s["linii"]:
-                if s["tip"] == "M" and s["cheie"] and l["forma"]:
-                    # Type M: the classification of the line is the key of the template with the form of the line, in the sector+source of the journal.
-                    cursor.execute("SELECT IDClsf FROM Clasificatii WHERE ClsfX = %s AND Subcapitol = %s "
-                                   "AND SS = (SELECT SursaSector FROM TZ_Jurnale WHERE IdJurnal = %s) ORDER BY IDClsf LIMIT 1",
-                                   (s["cheie"], l["forma"], s["idjurnal"]))
-                    gasit = cursor.fetchone()
-                    l["idclsf"] = int(gasit[0]) if gasit else None
-                cursor.execute(
-                    "INSERT INTO TZ_SablonOperatiiLinie (IdSablon, Forma, ContDebit, ContCredit, PartDebitMod, IdPartDebit, PartCreditMod, IdPartCredit, "
-                    "PA, Ordonantare, Chelt, IdClsf, AnaliticDebit, AnaliticCredit) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)",
-                    (s["idsablon"], l["forma"], l["contdebit"], l["contcredit"], l["partdebitmod"], l["idpartdebit"], l["partcreditmod"],
-                     l["idpartcredit"], int(l["pa"]), int(l["ordonantare"]), int(l["chelt"]), l["idclsf"], l["analiticdebit"], l["analiticcredit"]))
+            refuz = _scrie_linii(cursor, s)
+            if refuz:
+                rollback(conn)
+                return json_utf8({"error": refuz[0]}, refuz[1])
         conn.commit()
         logger.info("[avacont.sablon_operatii] %s: %s sabloane salvate, %s sterse", db_name, len(sabloane), len(sterse))
         return json_utf8({"sabloane": len(sabloane)}, 200)

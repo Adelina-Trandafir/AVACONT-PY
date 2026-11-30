@@ -21,12 +21,12 @@ avacont_bp = Blueprint("avacont", __name__)
 #   subunitati.py -> GET/POST /api/avacont/subunitati, DELETE /api/avacont/subunitati/<id>  (TZ_Subunitati)
 #   conturi.py    -> GET /api/avacont/conturi, GET /api/avacont/conturi/nomenclator,
 #                    POST /api/avacont/conturi, DELETE /api/avacont/conturi/<id>            (TZ_PlanCont)
-#   solduri.py    -> GET/POST /api/avacont/conturi/solduri (opening balances + turnovers)   (TZ_SoldInitial)
+#   solduri.py    -> GET/POST /api/avacont/conturi/solduri (opening balances + turnovers)   (TZ_Solduri_Conturi)
 # Layout rule (operator, 24.10.2026): routes/avacont/<category>/<module>/ ; only what several modules share stays here (common.py).
 from .configurari.plan_cont import subunitati  # noqa: E402,F401
 from .configurari.plan_cont import conturi  # noqa: E402,F401
 from .configurari.plan_cont import solduri  # noqa: E402,F401
-#   solduri_parteneri.py -> GET /api/avacont/parteneri/conturi, GET/POST /api/avacont/parteneri/solduri  (TZ_SoldInitial with a partner; slice AV01-08)
+#   solduri_parteneri.py -> GET /api/avacont/parteneri/conturi, GET/POST /api/avacont/parteneri/solduri  (TZ_Solduri_Parteneri; slice AV01-08)
 from .configurari.plan_cont import solduri_parteneri  # noqa: E402,F401
 # configurari/jurnale/  (slice AV01-09; sql/AVACONT/Configurari/Jurnale/AV01_09_jurnale.sql)
 #   jurnale.py    -> GET/POST /api/avacont/jurnale                                          (TZ_Jurnale)
@@ -52,3 +52,6 @@ from .modificare_date.operatii import stergere as modificare_operatii_stergere  
 # configurari/sablon_salarii/  (slice AV01-15; sql/AVACONT/Configurari/SablonSalarii/AV01_15_sablon_salarii.sql)
 #   sablon_salarii.py -> GET/POST /api/avacont/sabloane-salarii                           (TZ_SablonSalarii, TZ_SablonSalariiLinie)
 from .configurari.sablon_salarii import sablon_salarii  # noqa: E402,F401
+# introducere_date/salarii/  (slice AV03-03; the Access form Salarii2015; tables of AV03-02 / AV03-11)
+#   stat.py -> GET /api/avacont/salarii/context, GET .../stat, POST .../stat/calculeaza, POST .../stat/salveaza
+from .introducere_date.salarii import stat as salarii_stat  # noqa: E402,F401

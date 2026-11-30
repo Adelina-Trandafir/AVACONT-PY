@@ -222,7 +222,9 @@ def register(bp, guard, scoped, open_db):
             if family in oi.FAMILIES_OI:
                 from .oi_number import check
                 return check(cursor, ctx, family, request.args.get('number'), exclude)
-            return receipt_number.check(cursor, ctx, request.args.get('number'), exclude, request.args.get('sub'), request.args.get('date'))
+            for_nir_addition = family == 'nir' and exclude is None and request.args.get('nir_addition') == '1'
+            return receipt_number.check(cursor, ctx, request.args.get('number'), exclude, request.args.get('sub'),
+                                        request.args.get('date'), p_for_nir_addition=for_nir_addition)
 
     @bp.get('/api/vercon/doc/<family>/invoice-twins')
     @guard('read')

@@ -10,7 +10,7 @@
     GET /api/avacont/modificare-operatii/info/<idoper>
         -> 200 { fel, factura: 'INTEGRAL' | 'PARTIAL' | '', op: {numar, data} | null, facturi: [ {numar, data, platit} ],
                  partener: {cod, denumire} | null, datadocument, sold_la_data: {debit, credit}, sold_anual: {debit, credit} }
-        The partner's balance counts the opening balance of the year (TZ_SoldInitial: balance + turnover before the opening, accounts of the
+        The partner's balance counts the opening balance of the year (TZ_Solduri_Parteneri: balance + turnover before the opening, accounts of the
         subunit) and the operations of the subunit and year (up to the date of the document for «sold_la_data»), as Access qTSD / qTSC did.
 
 Read only: nothing here writes.
@@ -112,10 +112,12 @@ def get_modificare_operatii_lista():
 
 
 def _sold_partener(cursor, id_partener, id_subunitate, an, pana_la):
-    """{debit, credit}: the opening balance of the partner on the accounts of the subunit + its operations of the subunit and year (up to `pana_la` when given)."""
+    """{debit, credit}: the opening balance of the partner on the accounts the subunit sees (its sector+source) + its operations of the subunit and year
+    (up to `pana_la` when given)."""
     cursor.execute("SELECT COALESCE(SUM(si.SoldDebitor + si.RulajDebitor), 0) AS D, COALESCE(SUM(si.SoldCreditor + si.RulajCreditor), 0) AS C "
-                   "FROM TZ_SoldInitial si JOIN TZ_PlanCont pc ON pc.IdCont = si.IdCont "
-                   "WHERE si.IdPartener = %s AND si.An = %s AND pc.IdSubunitate = %s", (id_partener, an, id_subunitate))
+                   "FROM TZ_Solduri_Parteneri si JOIN TZ_PlanCont pc ON pc.IdCont = si.IdCont "
+                   "WHERE si.IdPartener = %s AND si.An = %s AND pc.SursaSector = (SELECT SursaSector FROM TZ_Subunitati WHERE IdSubunitate = %s)",
+                   (id_partener, an, id_subunitate))
     si = cursor.fetchone()
     debit, credit = Decimal(si["D"]), Decimal(si["C"])
     conditie = "" if pana_la is None else " AND o.DataOperatie <= %s"

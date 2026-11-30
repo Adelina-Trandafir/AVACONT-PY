@@ -57,7 +57,7 @@ def create_blueprint(authenticate=None, rights=None, preview=False, provider=Non
                 granted.add(supplier_create.OPERATION)
             return granted
 
-    def guard(operation):
+    def guard(operation, *, p_renew_session=True):
         def decorate(function):
             @wraps(function)
             def guarded(*args, **kwargs):
@@ -107,7 +107,7 @@ def create_blueprint(authenticate=None, rights=None, preview=False, provider=Non
                     return kbot_bridge.authenticate(run)()
                 from routes.portal.portal import require_portal_session
                 from utils.timing import timed
-                return require_portal_session(timed('vercon.' + operation)(run))()
+                return require_portal_session(timed('vercon.' + operation)(run), p_renew_session=p_renew_session)()
             return guarded
         return decorate
 
@@ -215,7 +215,7 @@ def create_blueprint(authenticate=None, rights=None, preview=False, provider=Non
         return {'token': token, 'ttl': locks.ttl}
 
     @bp.post('/api/vercon/lock/heartbeat')
-    @guard('read')
+    @guard('read', p_renew_session=False)
     def lock_heartbeat():
         body = request.get_json(silent=True) or {}
         ctx = _resolved(body)

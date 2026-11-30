@@ -214,11 +214,24 @@ def connect(database: str = None):
     cfg.setdefault("charset", "utf8mb4")
     cfg["autocommit"] = True
     try:
-        return mysql.connector.connect(**{**cfg, "time_zone": "+00:00"})
+        conn = mysql.connector.connect(**{**cfg, "time_zone": "+00:00"})
     except mysql.connector.Error as exc:
         raise SchemaSyncError(
             f"Conectare eșuată la {cfg.get('host')}:{cfg.get('port')} — {exc}"
         ) from exc
+    if JOURNAL_SESSION:
+        # SLICE-JRN1-02: a KBotAdmin command that writes ties the rows of the trg_jrn_ triggers to its operation.
+        cur = conn.cursor()
+        try:
+            cur.execute("SET @jrn_op = %s, @jrn_user = %s, @jrn_skip = %s",
+                        (JOURNAL_SESSION.get("op"), JOURNAL_SESSION.get("user"), JOURNAL_SESSION.get("skip")))
+        finally:
+            cur.close()
+    return conn
+
+
+# SLICE-JRN1-02: set by routes/admin_cli/admin_ops.py while a KBotAdmin command that writes runs ({"op", "user", "skip"}).
+JOURNAL_SESSION = {}
 
 
 def query(conn, sql: str, params=()) -> list:

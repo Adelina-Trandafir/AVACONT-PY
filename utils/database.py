@@ -128,10 +128,18 @@ def get_kbot_connection(db_name=None):
     try:
         conn = mysql.connector.connect(**cfg)
         conn.autocommit = False
-        return conn
     except mysql.connector.Error as err:
         logger.error(f"Eroare conectare MySQL K-BOT (DB: {db_name}): {err}")
         raise
+    _tag_for_journal(conn)
+    return conn
+
+
+def _tag_for_journal(conn):
+    """SLICE-JRN1-02: @jrn_op / @jrn_user on the connection, so the rows the trg_jrn_ triggers write point to the
+    operation of the request (utils/journal_ops.py). Outside a journaled request it does nothing; it never raises."""
+    from utils import journal_ops
+    journal_ops.tag_connection(conn)
 
 
 def get_kbot_provisioning_connection(db_name=COMMON_DB):
@@ -160,10 +168,11 @@ def get_kbot_provisioning_connection(db_name=COMMON_DB):
     try:
         conn = mysql.connector.connect(**cfg)
         conn.autocommit = False
-        return conn
     except mysql.connector.Error as err:
         logger.error(f"Eroare conectare cont provizionare (DB: {db_name}): {err}")
         raise
+    _tag_for_journal(conn)
+    return conn
 
 
 def get_kbot_comun_connection():

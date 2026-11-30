@@ -14,12 +14,12 @@ def salveaza_operatii_diverse(cursor, user, cerere):
     Returns (IdNota, [{idlinie, iddocument, idoper}])."""
     sid, an = cerere["idsubunitate"], cerere["an"]
     sub = NoteC.subunitate_pentru(cursor, None, sid)
-    cursor.execute("SELECT s.IdSablon, s.IdJurnal, s.IdSubunitate, s.Tip, s.Explicatie, s.Compartiment, j.SursaSector, j.Cod FROM TZ_SablonOperatii s "
+    cursor.execute("SELECT s.IdSablon, s.IdJurnal, s.IdSubunitate, s.Tip, s.Explicatie, s.Compartiment, j.Cod FROM TZ_SablonOperatii s "
                    "JOIN TZ_Jurnale j ON j.IdJurnal = s.IdJurnal WHERE s.IdSablon = %s", (cerere["idsablon"],))
     sablon = cursor.fetchone()
     if sablon is None or sablon["Tip"] != "A":
         raise NoteCEroare("Șablonul ales nu există sau nu este de tip «operații diverse».", "SABLON_INVALID", 404)
-    if sablon["IdSubunitate"] not in (None, 0, sid) or sablon["SursaSector"] != sub["SursaSector"]:
+    if sablon["IdSubunitate"] != sid:
         raise NoteCEroare("Șablonul ales nu aparține subunității în lucru.", "SABLON_STRAIN")
     if (sablon["Cod"] or "").upper() == JURNAL_INCHIDERE:
         raise NoteCEroare("Operațiile diverse nu pot fi înregistrate în jurnalul de închidere (JI).", "JURNAL_INCHIDERE")

@@ -33,8 +33,14 @@ def parse_groups(cursor, anchor, groups, data):
                     raw['recalculate'] = True
         group['body'] = local
         group['parsed'] = receipts._clean_nir(cursor, group['repo'], ctx, group['exercise'], local, 'nir', allow_empty=True)
-        receipt_number.check(cursor, ctx, None if len(groups) > 1 else header.get('Numar'),
-                             sub=0 if len(groups) > 1 else header.get('NumarSub'), on=header.get('Data'))
+        columns = group['parsed']['cols']
+        is_nir = columns['TipDoc'] == 'NIR'
+        if is_nir and columns['Data'] < columns['DataFc']:
+            message = 'Data NIR nu poate fi înaintea datei facturii.'
+            raise NomError('INVALID', message, 422, {'h.Data': message})
+        group['number'] = receipt_number.check(cursor, ctx, None if len(groups) > 1 else header.get('Numar'),
+                                               sub=0 if len(groups) > 1 else header.get('NumarSub'), on=header.get('Data'),
+                                               p_for_nir_addition=is_nir)
     return header
 
 
@@ -107,7 +113,10 @@ def write(cursor, anchor, groups, header, data, key, request_id):
         ctx, parsed = group['ctx'], group['parsed']
         parsed['declared'] = total(parsed)
         local_header = {**group['body']['header'], 'FacturaId': invoice_id, 'Valoare': format(parsed['declared'], 'f')}
-        if len(groups) > 1:
+        if parsed['cols']['TipDoc'] == 'NIR' and (len(groups) > 1 or local_header.get('Numar') in (None, '')):
+            proposal = group['number']
+            local_header.update({'Numar': proposal['suggested'], 'NumarSub': proposal['suggested_sub']})
+        elif len(groups) > 1:
             local_header.update({'Numar': None, 'NumarSub': 0})
         result = receipts.create_nir(cursor, group['repo'], ctx, group['exercise'],
                                      {**group['body'], 'header': local_header}, key, request_id, parsed=parsed)

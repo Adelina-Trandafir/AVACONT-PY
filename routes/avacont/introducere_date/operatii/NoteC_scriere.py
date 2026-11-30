@@ -74,14 +74,16 @@ def creeaza_document(cursor, id_nota, numar_document, data_document, fel_documen
 
 
 def creeaza_operatie(cursor, id_subunitate, an, id_document, antet, linii_debit, linii_credit, user):
-    """One operation with its lines. antet: IdJurnal, IdClsf, IdSablon, DataOperatie, Explicatie, Tip, Compartiment, Angajament, Propunere, Ordonantare, Chelt, Auto.
+    """One operation with its lines. antet: IdJurnal, IdClsf, IdSablon, IdSablonLinie (slice AV04-01: the template line it comes from, absent for an
+    operation made by hand), DataOperatie, Explicatie, Tip, Compartiment, Angajament, Propunere, Ordonantare, Chelt, Auto.
     linii_debit / linii_credit: [(IdCont, IdPartener or None, Suma)]. Returns IdOper (SLICE-AV08-03: NrAng stays NULL, the commitment number of old ALOP)."""
     for id_cont, _, _ in list(linii_debit) + list(linii_credit):
         NoteC.cont_din_subunitate(cursor, id_cont, id_subunitate)
     cursor.execute(
-        "INSERT INTO TZ_Oper (IdDocument, IdJurnal, IdClsf, IdSablon, DataOperatie, Explicatie, Tip, Compartiment, Cfpp, Angajament, Propunere, Ordonantare, Chelt, Auto, UN) "
-        "VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)",
-        (id_document, antet["IdJurnal"], antet.get("IdClsf"), antet.get("IdSablon"), antet["DataOperatie"], antet.get("Explicatie") or "", antet.get("Tip"),
+        "INSERT INTO TZ_Oper (IdDocument, IdJurnal, IdClsf, IdSablon, IdSablonLinie, DataOperatie, Explicatie, Tip, Compartiment, Cfpp, Angajament, Propunere, "
+        "Ordonantare, Chelt, Auto, UN) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)",
+        (id_document, antet["IdJurnal"], antet.get("IdClsf"), antet.get("IdSablon"), antet.get("IdSablonLinie"), antet["DataOperatie"],
+         antet.get("Explicatie") or "", antet.get("Tip"),
          antet.get("Compartiment"), int(bool(antet.get("Cfpp", True))), 1 if antet.get("Angajament") else 0, 1 if antet.get("Propunere") else 0, 1 if antet.get("Ordonantare") else 0,
          1 if antet.get("Chelt") else 0, 1 if antet.get("Auto") else 0, user))
     id_oper = cursor.lastrowid
@@ -212,8 +214,8 @@ def operatie_din_sablon(cursor, sid, sablon, linie, clsf, tip, data, id_partener
     clsf = clsf or {}
     cont_d = NoteC.cont_pentru(cursor, sid, linie["ContDebit"], linie["AnaliticDebit"], clsf.get("ClsfF"), clsf.get("ClsfE"))
     cont_c = NoteC.cont_pentru(cursor, sid, linie["ContCredit"], linie["AnaliticCredit"], clsf.get("ClsfF"), clsf.get("ClsfE"))
-    antet = {"IdJurnal": sablon["IdJurnal"], "IdClsf": clsf.get("IdClsf"), "IdSablon": sablon["IdSablon"], "DataOperatie": data, "Explicatie": sablon["Explicatie"],
-             "Tip": tip, "Compartiment": sablon["Compartiment"], "Angajament": linie["PA"], "Propunere": linie["PA"], "Ordonantare": linie["Ordonantare"],
+    antet = {"IdJurnal": sablon["IdJurnal"], "IdClsf": clsf.get("IdClsf"), "IdSablon": sablon["IdSablon"], "IdSablonLinie": linie["IdLinie"],
+             "DataOperatie": data, "Explicatie": sablon["Explicatie"], "Tip": tip, "Compartiment": sablon["Compartiment"], "Angajament": linie["PA"], "Propunere": linie["PA"], "Ordonantare": linie["Ordonantare"],
              "Chelt": linie["Chelt"], "Auto": True}
     debit = [(cont_d, NoteC.id_partener_linie(linie["PartDebitMod"], linie["IdPartDebit"], id_partener), suma)]
     credit = [(cont_c, NoteC.id_partener_linie(linie["PartCreditMod"], linie["IdPartCredit"], id_partener), suma)]

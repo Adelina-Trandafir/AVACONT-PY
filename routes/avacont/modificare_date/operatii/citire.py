@@ -2,7 +2,7 @@
 """
 Reading the posted operations for «Modificare operatii» (slice AV02-05, the Access form ModificareNC1280 / query qMNC2025). No Flask here.
 
-ONE row per TZ_Oper: every join below is on a key that gives at most one row (TZ_Documente, TZ_NoteC, Clasificatii, TZ_Jurnale by primary key;
+ONE row per TZ_Oper: every join below is on a key that gives at most one row (TZ_Documente, TZ_NoteC, Clasificatii, TZ_Jurnale by its unique IdJurnal;
 TZ_OPuri by its UNIQUE IdOper; FX_ORD_TBL / FX_ORD by primary key), and the debit / credit side is read through its FIRST line (the amount is the
 sum of the side). Access joined OPuri and PlatiFacturi without grouping and showed an operation twice when an invoice was paid in two payments.
 

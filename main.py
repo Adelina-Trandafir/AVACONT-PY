@@ -136,6 +136,9 @@ app.register_blueprint(avacont_bp)  # slice AV01-04: /api/avacont/subunitati, /a
 
 actiuni.init_app(app)  # recent actions: Jurnal rows for data writes + GET /api/actiuni
 
+from utils import journal_ops
+journal_ops.init_app(app)  # SLICE-JRN1-02: one JRN_Operations row per request that writes (AVACONT_JURNAL)
+
 logger.info("=== RUTE ÎNREGISTRATE ===")
 for rule in app.url_map.iter_rules():
     logger.info(f"  {rule.methods} {rule.rule}")

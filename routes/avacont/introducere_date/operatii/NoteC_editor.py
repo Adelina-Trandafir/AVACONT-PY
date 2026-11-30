@@ -294,11 +294,12 @@ def tip_document(corp, document_vechi=None, schimbare_permisa=True):
     return tip or None
 
 
-def jurnalul(cursor, id_jurnal, ss, vechi):
-    cursor.execute("SELECT IdJurnal, Cod, SursaSector FROM TZ_Jurnale WHERE IdJurnal = %s", (id_jurnal,))
+def jurnalul(cursor, id_jurnal):
+    """The code of the journal, or a refusal. A journal has no sector and source (slice AV04-01)."""
+    cursor.execute("SELECT Cod FROM TZ_Jurnale WHERE IdJurnal = %s", (id_jurnal,))
     rand = cursor.fetchone()
-    if rand is None or (id_jurnal != vechi and rand["SursaSector"] != ss):
-        refuz("Jurnalul nu aparține sursei în lucru.", camp="IdJurnal")
+    if rand is None:
+        refuz("Jurnalul ales nu mai există.", camp="IdJurnal")
     return rand["Cod"]
 
 
@@ -361,7 +362,7 @@ def aplica_nota(cursor, user, rol, corp):
 
     inchidere = NoteC.data_ultimei_inchideri(cursor, sid, an)
     jurnal = id_exact(corp, "IdJurnal")
-    cod_jurnal = jurnalul(cursor, jurnal, ss, operatie.get("IdJurnal"))
+    cod_jurnal = jurnalul(cursor, jurnal)
     id_clsf = id_exact(corp, "IdClsf", True)
     clsf = clasificatia(cursor, id_clsf, ss, operatie.get("IdClsf"))
     data_oper = data_exacta(corp, "DataOperatie")

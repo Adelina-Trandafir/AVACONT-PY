@@ -1,31 +1,36 @@
 # routes/avacont/configurari/sablon_salarii/sablon_salarii.py
 """
 The salary templates of the unit database (slice AV01-15; tables TZ_SablonSalarii + TZ_SablonSalariiLinie; the Access DefaSalarii + VA + PC + PN,
-button OCS, form OCS). Named SablonSalarii by the operator.
+button OCS, form OCS). Named SablonSalarii by the operator. Keys renamed in slice AV03-11 (IDS, IDL, IDLVA).
 
 An ARTICLE (a classification of the pay roll, NN.NN.NN, of one SUBUNIT) has ONE commitment operation (debit / credit base accounts + partners) and lines of
-three kinds: RETINERE (kept from the salary; its DEBIT is the CREDIT of the article), VIRAMENT (the payment of what was kept; it may point at the
+three kinds: RETINERE (kept from the salary; its DEBIT must be the CREDIT of the article), VIRAMENT (the payment of what was kept; it may point at the
 RETINERE it pays), NUMERAR (salaries paid in cash). The accounts are BASE accounts (AVACONT_COMUN.DefaCont); the full account is composed when a month is applied.
+A side of an article or line has a fixed partner or none (null): a salary template has no «partner of the operation» (decided 25.11.2026).
 
     GET  /api/avacont/sabloane-salarii
-        -> 200 { "articole": [ { "idarticol", "idsubunitate", "clasificatie", "explicatie", "contdebit", "contcredit",
-                                 "partdebitmod", "idpartdebit", "partcreditmod", "idpartcredit",
-                                 "linii": [ { "idlinie", "tip", "idparinte", "explicatie", "contdebit", "contcredit", "partdebitmod", "idpartdebit",
-                                              "partcreditmod", "idpartcredit", "estecm" } ] } ],
-                 "subunitati": [ { "idsubunitate", "capitol", "sursasector", "denumire" } ],
+        -> 200 { "articole": [ { "ids", "idsubunitate", "clasificatie", "explicatie", "contdebit", "contcredit", "idpartdebit", "idpartcredit",
+                                 "linii": [ { "idl", "tip", "idlva", "explicatie", "contdebit", "contcredit", "idpartdebit", "idpartcredit",
+                                              "estecm" } ] } ],
+                 "subunitati": [ { "idsubunitate", "capitol", "sursasector", "denumire", "idunitate" } ],
                  "conturi":    [ { "simbol", "denumire" } ],
-                 "parteneri":  [ { "idpartener", "cod", "denumire" } ] }
-        Every article of the unit database (the window keeps the ones of the chosen subunit), plus the lists its combos need.
+                 "parteneri":  [ { "idpartener", "cod", "denumire", "idunitate", "sursasector" } ],
+                 "clase":         [ { "clasa", "denumire" } ],
+                 "clasificatii":  [ { "ss", "articol", "alineat" } ],
+                 "nume_clsfe":    [ { "cod", "denumire" } ] }
+        Every article of the unit database (the window keeps the ones of the chosen subunit), plus the lists its combos need, the account classes the
+        account list is grouped by and the economic classifications of the unit (with their names) the «new article» window offers (AV04-03).
 
     POST /api/avacont/sabloane-salarii
-        { "articole": [ { "idarticol": n | null, ...article..., "linii": [ { "ref": n, "idlinie": n | null, "parinte": ref | null, ...line... } ] } ], "sterse": [ idarticol, ... ] }
+        { "articole": [ { "ids": n | null, ...article..., "linii": [ { "ref": n, "idl": n | null, "refva": ref | null, ...line... } ] } ], "sterse": [ ids, ... ] }
         -> 200 { "articole": n }.  ONE transaction: the articles in "sterse" are deleted, then every article sent is updated or inserted together with its
-        lines (a line with idlinie is updated, one without is added, an old line that is not sent is deleted). "ref" is a number the window gives every
-        line so that a VIRAMENT can name the RETINERE it pays even when that one is not saved yet ("parinte" = the ref of that line).
+        lines (a line with idl is updated, one without is added, an old line that is not sent is deleted). "ref" is a number the window gives every
+        line so that a VIRAMENT can name the RETINERE it pays even when that one is not saved yet ("refva" = the ref of that line).
         400 for an invalid article (the message names it), 409 for a line or article that is used and cannot be deleted.
 
-Rules checked here: an article needs at least ONE virament (operator, 23.10.2026); every account exists; a fixed partner needs a partner; at most one
-medical-leave line per kind; a RETINERE takes its debit (account + partner) from the credit of its article, whatever the window sent; the classification is NN.NN.NN.
+Rules checked here: an article needs at least ONE virament (operator, 23.10.2026); every account exists; a fixed partner exists; no new
+medical-leave tick beside another of the same kind (ticks already stored, e.g. ported from Access, stay as they are; AV04-03); the debit (account + partner) of a RETINERE must be the credit of its article and the retention a virament points at must be in the same article: otherwise
+the save is refused and the line is named (nothing sent by the window is ever changed or dropped); the classification is NN.NN.NN.
 """
 import logging
 import re
@@ -43,7 +48,6 @@ from ...common import json_utf8, rollback
 logger = logging.getLogger(__name__)
 
 _CLASIFICATIE = re.compile(r"^[0-9]{2}\.[0-9]{2}\.[0-9]{2}$")
-_MODURI = ("NIMIC", "OPERATIE", "FIX")
 _TIPURI = ("RETINERE", "VIRAMENT", "NUMERAR")
 
 
@@ -56,34 +60,45 @@ def get_sabloane_salarii():
     try:
         conn = get_kbot_connection(db_name)
         cursor = conn.cursor()
-        cursor.execute("SELECT IdArticol, IdSubunitate, Clasificatie, Explicatie, ContDebit, ContCredit, PartDebitMod, IdPartDebit, PartCreditMod, IdPartCredit "
-                       "  FROM TZ_SablonSalarii ORDER BY IdSubunitate, Clasificatie, IdArticol")
+        cursor.execute("SELECT IDS, IdSubunitate, Clasificatie, Explicatie, ContDebit, ContCredit, IdPartDebit, IdPartCredit "
+                       "  FROM TZ_SablonSalarii ORDER BY IdSubunitate, Clasificatie, IDS")
         articole = {}
         for r in cursor.fetchall():
             articole[int(r[0])] = {
-                "idarticol": int(r[0]), "idsubunitate": int(r[1]), "clasificatie": r[2], "explicatie": r[3] or "",
+                "ids": int(r[0]), "idsubunitate": int(r[1]), "clasificatie": r[2], "explicatie": r[3] or "",
                 "contdebit": int(r[4]), "contcredit": int(r[5]),
-                "partdebitmod": r[6], "idpartdebit": int(r[7]) if r[7] is not None else None,
-                "partcreditmod": r[8], "idpartcredit": int(r[9]) if r[9] is not None else None, "linii": []}
-        cursor.execute("SELECT IdLinie, IdArticol, Tip, IdParinte, Explicatie, ContDebit, ContCredit, PartDebitMod, IdPartDebit, PartCreditMod, IdPartCredit, EsteCM "
-                       "  FROM TZ_SablonSalariiLinie ORDER BY IdArticol, Tip, Ordine, IdLinie")
+                "idpartdebit": int(r[6]) if r[6] is not None else None,
+                "idpartcredit": int(r[7]) if r[7] is not None else None, "linii": []}
+        cursor.execute("SELECT IDL, IDS, Tip, IDLVA, Explicatie, ContDebit, ContCredit, IdPartDebit, IdPartCredit, EsteCM "
+                       "  FROM TZ_SablonSalariiLinie ORDER BY IDS, Tip, Ordine, IDL")
         for r in cursor.fetchall():
             articol = articole.get(int(r[1]))
             if articol is None:
                 continue
             articol["linii"].append({
-                "idlinie": int(r[0]), "tip": r[2], "idparinte": int(r[3]) if r[3] is not None else None, "explicatie": r[4] or "",
+                "idl": int(r[0]), "tip": r[2], "idlva": int(r[3]) if r[3] is not None else None, "explicatie": r[4] or "",
                 "contdebit": int(r[5]), "contcredit": int(r[6]),
-                "partdebitmod": r[7], "idpartdebit": int(r[8]) if r[8] is not None else None,
-                "partcreditmod": r[9], "idpartcredit": int(r[10]) if r[10] is not None else None, "estecm": bool(r[11])})
-        cursor.execute("SELECT IdSubunitate, Capitol, SursaSector, Denumire FROM TZ_Subunitati ORDER BY Capitol, Denumire")
-        subunitati = [{"idsubunitate": int(r[0]), "capitol": r[1], "sursasector": r[2], "denumire": r[3] or ""} for r in cursor.fetchall()]
+                "idpartdebit": int(r[7]) if r[7] is not None else None,
+                "idpartcredit": int(r[8]) if r[8] is not None else None, "estecm": bool(r[9])})
+        cursor.execute("SELECT IdSubunitate, Capitol, SursaSector, Denumire, IdUnitateAccess FROM TZ_Subunitati ORDER BY Capitol, Denumire")
+        subunitati = [{"idsubunitate": int(r[0]), "capitol": r[1], "sursasector": r[2], "denumire": r[3] or "",
+                       "idunitate": int(r[4]) if r[4] is not None else None} for r in cursor.fetchall()]
         cursor.execute("SELECT Simbol, DENUMIRE FROM AVACONT_COMUN.DefaCont ORDER BY Simbol")
         conturi = [{"simbol": int(r[0]), "denumire": r[1] or ""} for r in cursor.fetchall()]
-        cursor.execute("SELECT IdPartener, CodPartener, DenumirePartener FROM Parteneri ORDER BY CodPartener")
-        parteneri = [{"idpartener": int(r[0]), "cod": r[1], "denumire": r[2] or ""} for r in cursor.fetchall()]
+        # AV04-02: every partner of every unit. A code is unique only inside its unit, so each one goes with its unit and the unit's sector+source.
+        cursor.execute("SELECT p.IdPartener, p.CodPartener, p.DenumirePartener, p.IdUnitate, u.SursaSector "
+                       "  FROM Parteneri p LEFT JOIN Unitati u ON u.IdUnitate = p.IdUnitate ORDER BY p.CodPartener, p.IdUnitate")
+        parteneri = [{"idpartener": int(r[0]), "cod": r[1], "denumire": r[2] or "", "idunitate": int(r[3]), "sursasector": r[4] or ""}
+                     for r in cursor.fetchall()]
+        cursor.execute("SELECT Clasa, Denumire FROM AVACONT_COMUN.DefaClase ORDER BY Clasa")
+        clase = [{"clasa": int(r[0]), "denumire": r[1] or ""} for r in cursor.fetchall()]
+        cursor.execute("SELECT DISTINCT SS, Articol, Alineat FROM Clasificatii ORDER BY SS, Articol, Alineat")
+        clasificatii = [{"ss": r[0], "articol": r[1], "alineat": r[2]} for r in cursor.fetchall()]
+        cursor.execute("SELECT ClsfE, Denumire FROM AVACONT_COMUN.DefaClsfE ORDER BY ClsfE")
+        nume_clsfe = [{"cod": r[0], "denumire": (r[1] or "").strip()} for r in cursor.fetchall()]
         logger.info("[avacont.sablon_salarii] %s: %s articole", db_name, len(articole))
-        return json_utf8({"articole": list(articole.values()), "subunitati": subunitati, "conturi": conturi, "parteneri": parteneri}, 200)
+        return json_utf8({"articole": list(articole.values()), "subunitati": subunitati, "conturi": conturi, "parteneri": parteneri,
+                          "clase": clase, "clasificatii": clasificatii, "nume_clsfe": nume_clsfe}, 200)
     except Exception as e:
         logger.error("[avacont.sablon_salarii] citire %s: %s", db_name, e, exc_info=True)
         return json_utf8({"error": f"Eroare la citirea șabloanelor de salarii: {e}"}, 500)
@@ -99,15 +114,12 @@ def _intreg(valoare):
     return int(valoare)
 
 
-def _parte(brut: dict, nume: str, prefix_mod: str, prefix_id: str):
-    """(mode, partner id, error) of one side. `nume` names the row in the message."""
-    mod = str(brut.get(prefix_mod) or "NIMIC").strip().upper()
-    if mod not in _MODURI:
-        return None, None, f"{nume}: partenerul trebuie să fie «fără», «al operației» sau «fix»."
+def _parte(brut: dict, nume: str, prefix_id: str):
+    """(partner id or None, error) of one side. 0 = the window holds a partner code it cannot tie to one partner. `nume` names the row in the message."""
     idp = _intreg(brut.get(prefix_id))
-    if mod == "FIX" and idp is None:
-        return None, None, f"{nume}: alegeți partenerul fix."
-    return mod, (idp if mod == "FIX" else None), None
+    if idp is not None and idp <= 0:
+        return None, f"{nume}: alegeți un partener care există pe sursa capitolului."
+    return idp, None
 
 
 def _valideaza_linie(articol: dict, nr: int, brut):
@@ -120,8 +132,8 @@ def _valideaza_linie(articol: dict, nr: int, brut):
         return None, f"{nume}: felul liniei trebuie să fie reținere, virament sau numerar."
     try:
         ref = _intreg(brut.get("ref"))
-        idlinie = _intreg(brut.get("idlinie"))
-        parinte = _intreg(brut.get("parinte"))
+        idl = _intreg(brut.get("idl"))
+        refva = _intreg(brut.get("refva"))
         cont_debit = _intreg(brut.get("contdebit"))
         cont_credit = _intreg(brut.get("contcredit"))
     except (TypeError, ValueError):
@@ -134,10 +146,10 @@ def _valideaza_linie(articol: dict, nr: int, brut):
     if cont_debit is None or cont_credit is None:
         return None, f"{nume}: alegeți contul debitor și contul creditor."
     try:
-        mod_d, id_d, eroare = _parte(brut, nume, "partdebitmod", "idpartdebit")
+        id_d, eroare = _parte(brut, nume, "idpartdebit")
         if eroare:
             return None, eroare
-        mod_c, id_c, eroare = _parte(brut, nume, "partcreditmod", "idpartcredit")
+        id_c, eroare = _parte(brut, nume, "idpartcredit")
         if eroare:
             return None, eroare
     except (TypeError, ValueError):
@@ -145,10 +157,25 @@ def _valideaza_linie(articol: dict, nr: int, brut):
     cm = bool(brut.get("estecm"))
     if cm and tip == "NUMERAR":
         return None, f"{nume}: «CM» se bifează doar la rețineri și viramente."
-    if parinte is not None and tip != "VIRAMENT":
+    if refva is not None and tip != "VIRAMENT":
         return None, f"{nume}: doar un virament poate plăti o reținere."
-    return {"ref": ref, "idlinie": idlinie, "parinte": parinte, "tip": tip, "explicatie": explicatie, "contdebit": cont_debit, "contcredit": cont_credit,
-            "partdebitmod": mod_d, "idpartdebit": id_d, "partcreditmod": mod_c, "idpartcredit": id_c, "estecm": cm}, None
+    return {"ref": ref, "idl": idl, "refva": refva, "tip": tip, "explicatie": explicatie, "contdebit": cont_debit, "contcredit": cont_credit,
+            "idpartdebit": id_d, "idpartcredit": id_c, "estecm": cm}, None
+
+
+def _verifica_legaturi(nume: str, articol: dict):
+    """The message of the first line that breaks a rule between lines, or None: a virament may point only at a retention of the same article, and the
+    debit (account and partner) of a retention is the credit of its article."""
+    tipuri = {l["ref"]: l["tip"] for l in articol["linii"]}
+    credit = (articol["contcredit"], articol["idpartcredit"])
+    for l in articol["linii"]:
+        if l["refva"] is not None and tipuri.get(l["refva"]) != "RETINERE":
+            return (f"{nume}: viramentul «{l['explicatie']}» plătește o reținere care nu mai este în articol. "
+                    "Nu s-a salvat nimic.")
+        if l["tip"] == "RETINERE" and (l["contdebit"], l["idpartdebit"]) != credit:
+            return (f"{nume}: reținerea «{l['explicatie']}» are alt debit (cont sau partener) decât creditul articolului. "
+                    "Nu s-a salvat nimic.")
+    return None
 
 
 def _valideaza_articol(brut, nr: int):
@@ -165,7 +192,7 @@ def _valideaza_articol(brut, nr: int):
     if len(explicatie) > 255:
         return None, f"{nume}: explicația este prea lungă."
     try:
-        idarticol = _intreg(brut.get("idarticol"))
+        ids = _intreg(brut.get("ids"))
         idsub = _intreg(brut.get("idsubunitate"))
         cont_debit = _intreg(brut.get("contdebit"))
         cont_credit = _intreg(brut.get("contcredit"))
@@ -176,17 +203,16 @@ def _valideaza_articol(brut, nr: int):
     if cont_debit is None or cont_credit is None:
         return None, f"{nume}: alegeți contul debitor și contul creditor al angajamentului."
     try:
-        mod_d, id_d, eroare = _parte(brut, nume, "partdebitmod", "idpartdebit")
+        id_d, eroare = _parte(brut, nume, "idpartdebit")
         if eroare:
             return None, eroare
-        mod_c, id_c, eroare = _parte(brut, nume, "partcreditmod", "idpartcredit")
+        id_c, eroare = _parte(brut, nume, "idpartcredit")
         if eroare:
             return None, eroare
     except (TypeError, ValueError):
         return None, f"{nume}: număr nevalid."
-    articol = {"idarticol": idarticol, "idsubunitate": idsub, "clasificatie": clasificatie, "explicatie": explicatie,
-               "contdebit": cont_debit, "contcredit": cont_credit, "partdebitmod": mod_d, "idpartdebit": id_d,
-               "partcreditmod": mod_c, "idpartcredit": id_c, "linii": []}
+    articol = {"ids": ids, "idsubunitate": idsub, "clasificatie": clasificatie, "explicatie": explicatie,
+               "contdebit": cont_debit, "contcredit": cont_credit, "idpartdebit": id_d, "idpartcredit": id_c, "linii": []}
     linii_brut = brut.get("linii")
     if not isinstance(linii_brut, list):
         return None, f"{nume}: lista de linii lipsește."
@@ -199,20 +225,12 @@ def _valideaza_articol(brut, nr: int):
             return None, f"{nume}, linia {i}: referința liniei lipsește sau se repetă."
         refuri.add(linie["ref"])
         articol["linii"].append(linie)
-    tipuri = {l["ref"]: l["tip"] for l in articol["linii"]}
-    for l in articol["linii"]:
-        if l["parinte"] is not None and tipuri.get(l["parinte"]) != "RETINERE":
-            l["parinte"] = None          # the retention it paid is gone: the virament stays, without a link
-        if l["tip"] == "RETINERE":
-            # The debit of a retention IS the credit of its article.
-            l["contdebit"] = articol["contcredit"]
-            l["partdebitmod"] = articol["partcreditmod"]
-            l["idpartdebit"] = articol["idpartcredit"]
+    # Nothing the window sent is ever changed or dropped here: a line that breaks a rule refuses the whole save, by name (AV01-19).
+    eroare = _verifica_legaturi(nume, articol)
+    if eroare:
+        return None, eroare
     if not any(l["tip"] == "VIRAMENT" for l in articol["linii"]):
         return None, f"{nume}: un articol are nevoie de cel puțin un virament; adăugați unul înainte de salvare."
-    for tip in ("RETINERE", "VIRAMENT"):
-        if sum(1 for l in articol["linii"] if l["tip"] == tip and l["estecm"]) > 1:
-            return None, f"{nume}: «CM» se poate bifa la cel mult o linie din fiecare fel."
     return articol, None
 
 
@@ -259,55 +277,72 @@ def _verifica_referinte(cursor, articole):
     return None
 
 
+def _verifica_cm(cursor, articole):
+    """The message of the first article that ticks «CM» on a new line beside another line of the same kind, or None. Several ticks of a kind are accepted
+    only when every one of them is already stored (articles ported from Access keep theirs; AV04-03). Run BEFORE anything is written."""
+    for a in articole:
+        for tip, fel in (("RETINERE", "rețineri"), ("VIRAMENT", "viramente")):
+            bifate = [l for l in a["linii"] if l["tip"] == tip and l["estecm"]]
+            if len(bifate) < 2:
+                continue
+            salvate = set()
+            if a["ids"] is not None:
+                cursor.execute("SELECT IDL FROM TZ_SablonSalariiLinie WHERE IDS = %s AND Tip = %s AND EsteCM = 1", (a["ids"], tip))
+                salvate = {int(r[0]) for r in cursor.fetchall()}
+            if any(l["idl"] not in salvate for l in bifate):
+                nume = ", ".join(f"«{l['explicatie']}»" for l in bifate)
+                return (f"Articolul {a['clasificatie']}: «CM» este bifat la mai multe {fel} ({nume}). "
+                        "Se poate bifa o singură linie. Nu s-a salvat nimic.")
+    return None
+
+
 def _scrie_articol(cursor, a):
     """Writes one article and its lines (inside the caller's transaction); returns None or a (message, status) pair."""
-    if a["idarticol"] is None:
+    if a["ids"] is None:
         cursor.execute(
-            "INSERT INTO TZ_SablonSalarii (IdSubunitate, Clasificatie, Explicatie, ContDebit, ContCredit, PartDebitMod, IdPartDebit, PartCreditMod, IdPartCredit) "
-            "VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s)",
-            (a["idsubunitate"], a["clasificatie"], a["explicatie"], a["contdebit"], a["contcredit"], a["partdebitmod"], a["idpartdebit"],
-             a["partcreditmod"], a["idpartcredit"]))
-        a["idarticol"] = int(cursor.lastrowid)
+            "INSERT INTO TZ_SablonSalarii (IdSubunitate, Clasificatie, Explicatie, ContDebit, ContCredit, IdPartDebit, IdPartCredit) "
+            "VALUES (%s, %s, %s, %s, %s, %s, %s)",
+            (a["idsubunitate"], a["clasificatie"], a["explicatie"], a["contdebit"], a["contcredit"], a["idpartdebit"], a["idpartcredit"]))
+        a["ids"] = int(cursor.lastrowid)
         vechi = set()
     else:
-        cursor.execute("SELECT 1 FROM TZ_SablonSalarii WHERE IdArticol = %s", (a["idarticol"],))
+        cursor.execute("SELECT 1 FROM TZ_SablonSalarii WHERE IDS = %s", (a["ids"],))
         if not cursor.fetchone():
             return f"Articolul {a['clasificatie']} nu mai există (l-a șters altcineva).", 404
         cursor.execute(
-            "UPDATE TZ_SablonSalarii SET IdSubunitate = %s, Clasificatie = %s, Explicatie = %s, ContDebit = %s, ContCredit = %s, PartDebitMod = %s, "
-            "IdPartDebit = %s, PartCreditMod = %s, IdPartCredit = %s WHERE IdArticol = %s",
-            (a["idsubunitate"], a["clasificatie"], a["explicatie"], a["contdebit"], a["contcredit"], a["partdebitmod"], a["idpartdebit"],
-             a["partcreditmod"], a["idpartcredit"], a["idarticol"]))
-        cursor.execute("SELECT IdLinie FROM TZ_SablonSalariiLinie WHERE IdArticol = %s", (a["idarticol"],))
+            "UPDATE TZ_SablonSalarii SET IdSubunitate = %s, Clasificatie = %s, Explicatie = %s, ContDebit = %s, ContCredit = %s, "
+            "IdPartDebit = %s, IdPartCredit = %s WHERE IDS = %s",
+            (a["idsubunitate"], a["clasificatie"], a["explicatie"], a["contdebit"], a["contcredit"], a["idpartdebit"], a["idpartcredit"], a["ids"]))
+        cursor.execute("SELECT IDL FROM TZ_SablonSalariiLinie WHERE IDS = %s", (a["ids"],))
         vechi = {int(r[0]) for r in cursor.fetchall()}
-    pastrate = {l["idlinie"] for l in a["linii"] if l["idlinie"] is not None}
+    pastrate = {l["idl"] for l in a["linii"] if l["idl"] is not None}
     for idl in vechi - pastrate:
         try:
-            cursor.execute("DELETE FROM TZ_SablonSalariiLinie WHERE IdLinie = %s", (idl,))
+            cursor.execute("DELETE FROM TZ_SablonSalariiLinie WHERE IDL = %s", (idl,))
         except mysql.connector.Error as e:
             if e.errno == errorcode.ER_ROW_IS_REFERENCED_2:
                 return f"Articolul {a['clasificatie']}: o linie ștearsă este folosită de operații și nu se poate șterge.", 409
             raise
-    ids = {}
+    ids_linii = {}
     ordine = {}
     for l in a["linii"]:
         ordine[l["tip"]] = ordine.get(l["tip"], 0) + 1
-        valori = (l["tip"], ordine[l["tip"]], l["explicatie"], l["contdebit"], l["contcredit"], l["partdebitmod"], l["idpartdebit"],
-                  l["partcreditmod"], l["idpartcredit"], int(l["estecm"]))
-        if l["idlinie"] is not None and l["idlinie"] in vechi:
+        valori = (l["tip"], ordine[l["tip"]], l["explicatie"], l["contdebit"], l["contcredit"], l["idpartdebit"], l["idpartcredit"],
+                  int(l["estecm"]))
+        if l["idl"] is not None and l["idl"] in vechi:
             cursor.execute(
-                "UPDATE TZ_SablonSalariiLinie SET Tip = %s, IdParinte = NULL, Ordine = %s, Explicatie = %s, ContDebit = %s, ContCredit = %s, PartDebitMod = %s, "
-                "IdPartDebit = %s, PartCreditMod = %s, IdPartCredit = %s, EsteCM = %s WHERE IdLinie = %s AND IdArticol = %s",
-                (valori[0], valori[1], valori[2], valori[3], valori[4], valori[5], valori[6], valori[7], valori[8], valori[9], l["idlinie"], a["idarticol"]))
-            ids[l["ref"]] = l["idlinie"]
+                "UPDATE TZ_SablonSalariiLinie SET Tip = %s, IDLVA = NULL, Ordine = %s, Explicatie = %s, ContDebit = %s, ContCredit = %s, "
+                "IdPartDebit = %s, IdPartCredit = %s, EsteCM = %s WHERE IDL = %s AND IDS = %s",
+                valori + (l["idl"], a["ids"]))
+            ids_linii[l["ref"]] = l["idl"]
         else:
             cursor.execute(
-                "INSERT INTO TZ_SablonSalariiLinie (IdArticol, Tip, Ordine, Explicatie, ContDebit, ContCredit, PartDebitMod, IdPartDebit, PartCreditMod, "
-                "IdPartCredit, EsteCM) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)", (a["idarticol"],) + valori)
-            ids[l["ref"]] = int(cursor.lastrowid)
+                "INSERT INTO TZ_SablonSalariiLinie (IDS, Tip, Ordine, Explicatie, ContDebit, ContCredit, IdPartDebit, IdPartCredit, EsteCM) "
+                "VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s)", (a["ids"],) + valori)
+            ids_linii[l["ref"]] = int(cursor.lastrowid)
     for l in a["linii"]:
-        if l["parinte"] is not None and l["parinte"] in ids:
-            cursor.execute("UPDATE TZ_SablonSalariiLinie SET IdParinte = %s WHERE IdLinie = %s", (ids[l["parinte"]], ids[l["ref"]]))
+        if l["refva"] is not None and l["refva"] in ids_linii:
+            cursor.execute("UPDATE TZ_SablonSalariiLinie SET IDLVA = %s WHERE IDL = %s", (ids_linii[l["refva"]], ids_linii[l["ref"]]))
     return None
 
 
@@ -330,17 +365,17 @@ def post_sabloane_salarii():
         cursor = conn.cursor()
         if not conn.in_transaction:
             conn.start_transaction()
-        eroare = _verifica_referinte(cursor, articole)
+        eroare = _verifica_referinte(cursor, articole) or _verifica_cm(cursor, articole)
         if eroare:
             rollback(conn)
             return json_utf8({"error": eroare}, 400)
         for ida in sterse:
-            cursor.execute("SELECT Clasificatie FROM TZ_SablonSalarii WHERE IdArticol = %s", (ida,))
+            cursor.execute("SELECT Clasificatie FROM TZ_SablonSalarii WHERE IDS = %s", (ida,))
             gasit = cursor.fetchone()
             if not gasit:
                 continue
             try:
-                cursor.execute("DELETE FROM TZ_SablonSalarii WHERE IdArticol = %s", (ida,))
+                cursor.execute("DELETE FROM TZ_SablonSalarii WHERE IDS = %s", (ida,))
             except mysql.connector.Error as e:
                 if e.errno == errorcode.ER_ROW_IS_REFERENCED_2:
                     rollback(conn)

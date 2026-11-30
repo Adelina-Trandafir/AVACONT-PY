@@ -46,7 +46,7 @@ def _context(cursor, sid, an, id_oper):
     operatie = detalii["Operatie"] if detalii else {}
     cursor.execute("SELECT IdNota AS Id, NumarNC FROM TZ_NoteC WHERE IdSubunitate = %s AND An = %s ORDER BY NumarNC DESC", (sid, an))
     note = cursor.fetchall()
-    cursor.execute("SELECT IdJurnal AS Id, Cod, Denumire FROM TZ_Jurnale WHERE SursaSector = %s OR IdJurnal = %s", (ss, operatie.get("IdJurnal")))
+    cursor.execute("SELECT IdJurnal AS Id, Cod, Denumire FROM TZ_Jurnale ORDER BY Cod")
     jurnale = cursor.fetchall()
     cursor.execute("SELECT IDClsf AS Id, Clsf AS Cod, Denumire, ClsfF, ClsfE, Articol FROM Clasificatii WHERE SS = %s OR IDClsf = %s", (ss, operatie.get("IdClsf")))
     clasificatii = cursor.fetchall()
@@ -55,8 +55,8 @@ def _context(cursor, sid, an, id_oper):
     parteneri_istorici = sorted({r["IdPartener"] for r in linii if r["IdPartener"] is not None})
     conditie_cont = " OR IdCont IN (" + ", ".join(["%s"] * len(conturi_istorice)) + ")" if conturi_istorice else ""
     cursor.execute("SELECT IdCont AS Id, SimbolCont AS Cod, Denumire, Cont, Analitic, ClsfF, ClsfE, Activ FROM TZ_PlanCont "
-                   "WHERE (IdSubunitate = %s AND Activ = 1)" + conditie_cont,
-                   (sid, *conturi_istorice))
+                   "WHERE (SursaSector = %s AND Activ = 1)" + conditie_cont,
+                   (ss, *conturi_istorice))
     conturi = cursor.fetchall()
     conditie_partener = " OR IdPartener IN (" + ", ".join(["%s"] * len(parteneri_istorici)) + ")" if parteneri_istorici else ""
     cursor.execute("SELECT IdPartener AS Id, CodPartener AS Cod, DenumirePartener AS Denumire FROM Parteneri "

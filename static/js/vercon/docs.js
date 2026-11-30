@@ -77,6 +77,7 @@ export function mountDocuments(host, opts) {
     api: (path, options = {}) => sourceOptions.api(path, { ...options, signal: anySignal([abort.signal, contextAbort.signal]) }) };
   const state = { docs: [], lookups: null, doc: null, draft: null, mode: 'view', dirty: false, requestKey: null, pendingBody: null, canWrite: false, closed: false, zec: 4, eligible: [], sources: [], available: {}, busy: false, returnSource: null };
   let pendingLink = null;
+  let pendingNirDate = null;
   const orphanReturn = () => family === 'br' && state.doc && state.doc.header.source == null;
   const headerUi = scope(), linesUi = scope(), treeUi = scope(), dialogs = scope();
   const stornoPending = new Set();
@@ -109,7 +110,8 @@ export function mountDocuments(host, opts) {
     clearStatus: message => { if (status.getAttribute('role') === 'alert' && status.textContent.startsWith(message)) say(''); } });
   const checkNumber = numbering.check;
   const twins = ['nir', 'storno'].includes(family) ? invoiceTwins({ family, api: opts.api, url, state, status, aborted: () => abort.signal.aborted }) : { warn: async () => {} };   // VC14-05: same invoice number at the same supplier = a warning
-  const subnumber = documentSubnumber({ family, owner: headerUi, state, check: checkNumber, report });
+  const subnumber = documentSubnumber({ family, owner: headerUi, state,
+    check: () => pendingNirDate?.draft === state.draft ? pendingNirDate.result : checkNumber(), report });
   const mf = () => family === 'nir' && (opts.sel().type === 'MF' || allocation.hasMF()), editing = () => state.mode !== 'view';
   const invoiceDoc = () => family === 'nir' && state.mode !== 'add' ? state.doc : null;
   const displayRows = local => invoiceRows(invoiceDoc(), local);
@@ -336,7 +338,7 @@ export function mountDocuments(host, opts) {
     if (line.calc_mode === 'GROSS' && line.input_price != null) line.Pret = line.input_price;
     delete line.calc_mode; delete line.gross_total; delete line.input_price;
   }
-  async function validateDraft(action = 'validate', selectedKey = null) {
+  async function validateDraft(action = 'validate', selectedKey = null, p_isCurrent = null) {
     if (family !== 'nir' || !editing()) return null;
     const data = collect();
     if (Object.keys(data.errors).some(name => name.startsWith('h.') || name === 'source')) { if (action !== 'validate') throw new Error('Completați antetul înainte de operație.'); return null; }
@@ -346,7 +348,7 @@ export function mountDocuments(host, opts) {
     if (action === 'adjust' && incomplete.some(line => !isBlankLine(line))) throw new Error('Completați rândurile înainte de corecție.');
     const draft = state.draft;
     const result = await json('POST', state.mode === 'add' ? '/distribution/validate' : '/validate', { ...data.body, id: state.mode === 'edit' ? state.doc.id : null, version: state.mode === 'edit' ? state.doc.version : null, action, line_key: selectedKey });
-    if (abort.signal.aborted || draft !== state.draft) return null;
+    if (abort.signal.aborted || draft !== state.draft || (p_isCurrent && !p_isCurrent())) return null;
     if (action === 'adjust' || action === 'undo_adjustment') {
       draft.lines = result.lines.map(row => {
         const old = draft.lines.find(item => item.key === row.key);
@@ -529,17 +531,29 @@ export function mountDocuments(host, opts) {
           && String(value) === String(state.draft.header[spec.key === 'IDC_OLD' ? 'IDC_BT' : 'IDC_OLD'])) {
           paintHeader(); say('Primitorul și predătorul trebuie să fie persoane diferite.', true); return;
         }
-        const previous = state.draft.header[spec.key];
+        const draft = state.draft;
+        const previous = draft.header[spec.key];
         const previousDates = family === 'nir' && ['Data', 'DataFc'].includes(spec.key)
-          ? { Data: state.draft.header.Data, DataFc: state.draft.header.DataFc, Numar: state.draft.header.Numar, NumarSub: state.draft.header.NumarSub } : null;
-        const previousNumberLock = state.draft.nirNumberLocked;
+          ? { Data: draft.header.Data, DataFc: draft.header.DataFc, Numar: draft.header.Numar, NumarSub: draft.header.NumarSub } : null;
+        const previousNumberLock = draft.nirNumberLocked;
+        const addingNir = family === 'nir' && state.mode === 'add' && draft.tip !== 'STOC_INITIAL';
+        const beforeInvoiceDate = spec.key === 'Data' && draft.header.DataFc && value < draft.header.DataFc;
+        if (addingNir && previousDates && (!value || beforeInvoiceDate)) {
+          const picker = inputs.get(spec.key)?._picker;
+          picker?.setValue(previous ? new Date(previous + 'T00:00:00') : null, false);
+          const dateError = errors.get(`h.${spec.key}`);
+          if (dateError) dateError.textContent = value ? 'Data NIR nu poate fi înaintea datei facturii.' : 'Introduceți o dată validă.';
+          return;
+        }
         const syncNirDate = family === 'nir' && spec.key === 'DataFc' && previous !== value;
-        const syncInvoiceDate = family === 'nir' && spec.key === 'Data' && previous !== value && !inputs.get('DataFc')?.readOnly;
+        const syncInvoiceDate = family === 'nir' && !addingNir && spec.key === 'Data' && previous !== value && !inputs.get('DataFc')?.readOnly;
         const syncedDateKey = syncNirDate ? 'Data' : syncInvoiceDate ? 'DataFc' : null;
         state.draft.header[spec.key] = value; state.dirty = true;
         if (syncedDateKey) {
           state.draft.header[syncedDateKey] = value;
           inputs.get(syncedDateKey)?._picker?.setValue(value ? new Date(value + 'T00:00:00') : null, false);
+          const syncedError = errors.get(`h.${syncedDateKey}`);
+          if (addingNir && syncedError) syncedError.textContent = '';
         }
         if (receipt && spec.key === 'Numar' && String(previous ?? '') !== String(value ?? '')) state.draft.autoNumber = false;
         if (family === 'nir' && spec.key === 'Valoare') syncInvoiceValue();
@@ -556,6 +570,31 @@ export function mountDocuments(host, opts) {
           const draft = state.draft, offer = state.mode === 'add' && draft.autoNumber;
           if (offer) draft.header.Numar = '';
           try { await checkNumber(offer); } catch (error) { report(error); }
+        }
+        if (addingNir && previousDates && previous !== value) {
+          const previousUpdate = pendingNirDate?.draft === draft ? pendingNirDate : null;
+          const update = { draft, rollback: previousUpdate?.rollback ?? { header: previousDates, numberLock: previousNumberLock } };
+          pendingNirDate = update;
+          const isCurrent = () => pendingNirDate === update && state.draft === draft && draft.tip !== 'STOC_INITIAL' && !abort.signal.aborted;
+          update.result = (async () => {
+            try {
+              await checkNumber(true, true);
+              if (isCurrent()) await validateDraft('validate', null, isCurrent);
+              return true;
+            } catch (p_error) {
+              if (!isCurrent()) return true;
+              Object.assign(draft.header, update.rollback.header);
+              draft.nirNumberLocked = update.rollback.numberLock;
+              paintHeader();
+              report(p_error);
+              return false;
+            }
+          })();
+          const accepted = await update.result;
+          const refreshContext = isCurrent() && accepted;
+          if (pendingNirDate === update) pendingNirDate = null;
+          if (refreshContext) side?.refresh();
+          return;
         }
         if (spec.key === 'Data' || syncNirDate) {
           availability();
@@ -1017,6 +1056,9 @@ export function mountDocuments(host, opts) {
       if (!await linesUi.commit()) {
         if (status.getAttribute('role') !== 'alert') say('Salvarea este oprită. Finalizați sau corectați celula din tabel.', true);
         return;
+      }
+      while (pendingNirDate?.draft === state.draft) {
+        if (!await pendingNirDate.result) return;
       }
       if (abort.signal.aborted || !editing()) return;
       const data = collect();

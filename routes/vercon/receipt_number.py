@@ -54,36 +54,39 @@ def _range_error(lower, upper, field):
     _error('NIR_CHRONOLOGY', 'Numărul trebuie să fie %s.' % ' și '.join(limits), field)
 
 
-def suggestion(rows, day, whole=False, field='h.Numar'):
+def suggestion(rows, day, whole=False, field='h.Numar', *, p_for_nir_addition=False):
     """Use a free whole number first, then a fraction between the nearest dates."""
     lower, upper, _, _ = _neighbors(rows, day)
     occupied = {(row['Numar'], row['sub']) for row in rows}
+    if p_for_nir_addition and upper is None:
+        return max((number for number, _ in occupied), default=0) + 1, 0
     same_day = [(row['Numar'], row['sub']) for row in rows if row['day'] == day]
     anchor = max([*same_day, *([lower] if lower is not None else [])], default=None)
     if anchor is not None and upper is not None and anchor >= upper:
         anchor = lower
-    start = anchor[0] + 1 if anchor is not None else max(1, upper[0] - 1) if upper is not None else 1
-    number = start
-    for used in sorted(value for value, fraction in occupied if fraction == 0 and value >= start):
-        if used > number:
-            break
-        if used == number:
+    anchors = (anchor, lower) if p_for_nir_addition and anchor != lower else (anchor,)
+    first = max(1, upper[0] - 1) if upper is not None and not p_for_nir_addition else 1
+    whole_numbers = {value for value, fraction in occupied if fraction == 0}
+    for position in anchors:
+        number = position[0] + 1 if position is not None else first
+        while number in whole_numbers:
             number += 1
-    if _in_range((number, 0), lower, upper):
-        return number, 0
+        if _in_range((number, 0), lower, upper):
+            return number, 0
     if not whole:
-        base = anchor[0] if anchor is not None else max(1, (upper or (1, 0))[0] - 1)
-        bases = sorted({base, *(value for value, _ in occupied if value >= base and (upper is None or value <= upper[0]))})
         fractions = sorted(range(1, 100), key=lambda fraction: (fraction % 10 != 0, fraction))
-        for number in bases:
-            for fraction in fractions:
-                pair = (number, fraction)
-                if _in_range(pair, anchor, upper) and _in_range(pair, lower, upper) and pair not in occupied:
-                    return pair
+        for position in anchors:
+            base = position[0] if position is not None else first
+            bases = sorted({base, *(value for value, _ in occupied if value >= base and (upper is None or value <= upper[0]))})
+            for number in bases:
+                for fraction in fractions:
+                    pair = (number, fraction)
+                    if _in_range(pair, position, upper) and pair not in occupied:
+                        return pair
     _error('NIR_CHRONOLOGY', 'Nu există număr liber între documentele vecine.', field)
 
 
-def check(cursor, ctx, raw=None, exclude=None, sub=0, on=None, *, whole=False, field='h.Numar'):
+def check(cursor, ctx, raw=None, exclude=None, sub=0, on=None, *, whole=False, field='h.Numar', p_for_nir_addition=False):
     day = protocol.to_date(on or '%s-12-31' % ctx['year'], 'Data NIR')
     if exclude:
         previous = d._one(cursor, 'SELECT DATE(Data) AS day FROM VC_NIR WHERE SubunitId=%s AND GestiuneId=%s AND ExercitiuId=%s AND IdIntrare=%s',
@@ -96,7 +99,7 @@ def check(cursor, ctx, raw=None, exclude=None, sub=0, on=None, *, whole=False, f
     if raw in (None, ''):
         if fraction:
             _error('INVALID', 'Lipsește numărul NIR.', field)
-        number, fraction = suggestion(rows, day, whole, field)
+        number, fraction = suggestion(rows, day, whole, field, p_for_nir_addition=p_for_nir_addition)
     else:
         number = d._int(raw)
         if number is None or number < 1:

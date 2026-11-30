@@ -12,6 +12,9 @@ classification, and an optional analytic. The symbol of the account is written H
 The sector+source belongs to the account: the client sends the one chosen in the title bar, or typed by the operator
 when the title bar is on «Toate» (SLICE-0097-06). Not sent = the default of the subunit.
 
+An account does not belong to a subunit (slice AV04-01): the symbol is unique in the whole unit database and a subunit
+sees the accounts of ITS sector+source. TZ_PlanCont.IdSubunitate only records the subunit the account was added in.
+
     GET    /api/avacont/conturi/nomenclator
         -> 200 { "clase": [ { "clasa", "denumire" } ],
                  "conturi": [ { "simbol", "denumire", "tip", "clsff", "clsfe" } ],
@@ -25,6 +28,7 @@ when the title bar is on «Toate» (SLICE-0097-06). Not sent = the default of th
                  "conturi": [ { "idcont", "cont", "sursasector", "analitic", "clsff", "clsfe", "simbol", "denumire",
                                 "fel", "extra", "activ" } ] }
         No `subunitate` = the default subunit. A unit with no subunit answers { "subunitate": null, "conturi": [] }.
+        The accounts are the ones of the sector+source of the subunit.
 
     POST   /api/avacont/conturi
         { "idcont": null | n, "idsubunitate", "cont", "sursasector", "analitic", "clsff", "clsfe", "denumire", "fel",
@@ -63,12 +67,13 @@ _DENUMIRE_MAX = 255
 # Later stages APPEND here (note lines, templates). The foreign keys are RESTRICT, so a place missing from this
 # list still blocks the delete (the generic message below); the list only gives the clearer one.
 _FOLOSIRI = (
-    ("TZ_SoldInitial", "IdCont", "solduri inițiale"),
+    ("TZ_Solduri_Conturi", "IdCont", "solduri inițiale"),
+    ("TZ_Solduri_Parteneri", "IdCont", "solduri inițiale pe parteneri"),
 )
 
 _SQL_SUBUNITATE = (
     "SELECT S.IdSubunitate, S.Denumire, S.Capitol, S.SursaSector, S.ZecimaleSalarii, S.Implicita, S.Activ, "
-    "       (SELECT COUNT(*) FROM TZ_PlanCont P WHERE P.IdSubunitate = S.IdSubunitate) "
+    "       (SELECT COUNT(*) FROM TZ_PlanCont P WHERE P.SursaSector = S.SursaSector) "
     "  FROM TZ_Subunitati S WHERE {conditie} LIMIT 1"
 )
 
@@ -121,7 +126,7 @@ def get_nomenclator_conturi():
 @avacont_bp.route("/api/avacont/conturi", methods=["GET"])
 @require_session
 def get_conturi():
-    """The chart of accounts of one subunit (the default one when none is asked for)."""
+    """The chart of accounts one subunit sees (the default subunit when none is asked for)."""
     db_name = g.session.db_name
     conn = None
     try:
@@ -137,7 +142,7 @@ def get_conturi():
             return json_utf8({"subunitate": None, "conturi": []}, 200)
         cursor.execute(
             "SELECT IdCont, Cont, Analitic, ClsfF, ClsfE, SimbolCont, Denumire, FelCont, Extra, Activ, SursaSector "
-            "  FROM TZ_PlanCont WHERE IdSubunitate = %s ORDER BY SimbolCont", (int(sub[0]),))
+            "  FROM TZ_PlanCont WHERE SursaSector = %s ORDER BY SimbolCont", (sub[3],))
         conturi = [{"idcont": int(r[0]), "cont": int(r[1]), "analitic": r[2] or "", "clsff": r[3] or "",
                     "clsfe": r[4] or "", "simbol": r[5] or "", "denumire": r[6] or "", "fel": r[7] or "",
                     "extra": bool(r[8]), "activ": bool(r[9]), "sursasector": r[10] or ""}
@@ -276,9 +281,9 @@ def post_cont():
                  simbol, v["denumire"], fel, 1 if v["extra"] else 0, 1 if v["activ"] else 0))
             idcont = int(cursor.lastrowid)
         else:
-            cursor.execute("SELECT IdSubunitate, SimbolCont FROM TZ_PlanCont WHERE IdCont = %s FOR UPDATE", (idcont,))
+            cursor.execute("SELECT SursaSector, SimbolCont FROM TZ_PlanCont WHERE IdCont = %s FOR UPDATE", (idcont,))
             vechi = cursor.fetchone()
-            if not vechi or int(vechi[0]) != v["idsubunitate"]:
+            if not vechi or vechi[0] != sub[0]:
                 conn.rollback()
                 return json_utf8({"error": "Contul nu mai există."}, 404)
             if vechi[1] != simbol:

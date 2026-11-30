@@ -240,8 +240,9 @@ def _blockers(conn, sc, years):
 def _deletion_triggers(conn, db, steps):
     tables = sorted({s[2].split(' ')[0] for s in steps})
     marks = ','.join(['%s'] * len(tables))
+    # JRN1-01: the row journal triggers (trg_jrn_) only copy the row, so they do not stop the deletion.
     rows = _rows(conn, 'SELECT EVENT_OBJECT_TABLE AS t FROM information_schema.TRIGGERS WHERE EVENT_OBJECT_SCHEMA=%s AND EVENT_MANIPULATION=\'DELETE\' '
-                 'AND EVENT_OBJECT_TABLE IN (' + marks + ')', (db, *tables))
+                 'AND TRIGGER_NAME NOT LIKE \'trg\\\\_jrn\\\\_%\' AND EVENT_OBJECT_TABLE IN (' + marks + ')', (db, *tables))
     if rows:
         raise AdminError('Există un declanșator de ștergere pe %s. Ștergerea a fost oprită.' % ', '.join(sorted({r['t'] for r in rows})))
 

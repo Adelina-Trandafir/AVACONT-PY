@@ -5,29 +5,33 @@ export function documentNumbers({ family, state, allocation, selection, api, abo
   let sequence = 0, refused = '';
   return {
     invalidate() { ++sequence; refused = ''; },
-    async check(offer = false) {
+    async check(offer = false, p_nirDateChange = false) {
       const returnOffer = family === 'br' && state.mode === 'add' && offer;
       if (!(returnOffer || ['nir', 'storno', 'bc', 'bp', 'bt', 'bs'].includes(family)) || state.mode === 'view' || allocation?.multi()) return;
       const draft = state.draft, receipt = ['nir', 'storno'].includes(family);
       const day = draft.header.Data || '';
       if (returnOffer && !day) return;
       const nir = family === 'nir' && draft.tip !== 'STOC_INITIAL';
+      const addingNir = nir && state.mode === 'add';
+      const nirProposal = addingNir && p_nirDateChange;
       // A blur of the empty number field (it fires while the new form is being drawn) must not cancel the automatic offer
       // that is already in flight: on a fresh draft an empty number is always answered with the next free one.
       if (state.mode === 'add' && draft.autoNumber && !draft.header.Numar) offer = true;
       const automatic = !nir && receipt && state.mode === 'add' && offer;
       if (automatic) draft.autoNumber = true;
       const currentNumber = draft.header.Numar || '', currentSub = Number(draft.header.NumarSub) || 0;
-      const raw = automatic || returnOffer ? '' : currentNumber, sub = automatic ? 0 : currentSub, token = ++sequence;
+      const propose = automatic || nirProposal;
+      const raw = propose || returnOffer ? '' : currentNumber, sub = propose ? 0 : currentSub, token = ++sequence;
       const isCurrent = () => !aborted() && draft === state.draft && token === sequence && draft.header.Data === day
         && String(draft.header.Numar || '') === String(currentNumber) && (Number(draft.header.NumarSub) || 0) === currentSub
+        && (!nirProposal || draft.tip !== 'STOC_INITIAL')
         && (!automatic || draft.autoNumber);
       const context = state.mode === 'add' && allocation ? allocation.numberSelection() : selection();
       let answer;
       try {
-        answer = await track(api(`/api/vercon/doc/${family}/number?${new URLSearchParams(context)}&number=${encodeURIComponent(raw)}&sub=${sub}&date=${encodeURIComponent(day)}${family === 'nir' ? `&initial=${draft.tip === 'STOC_INITIAL' ? '1' : '0'}` : ''}${family === 'bc' && draft.header.IdMasina ? `&account=${encodeURIComponent(draft.header.IdMasina)}` : ''}${state.mode === 'edit' ? `&exclude=${state.doc.id}` : ''}`, { headers: { 'X-Vercon-Version': '' } }));
+        answer = await track(api(`/api/vercon/doc/${family}/number?${new URLSearchParams(context)}&number=${encodeURIComponent(raw)}&sub=${sub}&date=${encodeURIComponent(day)}${nirProposal ? '&nir_addition=1' : ''}${family === 'nir' ? `&initial=${draft.tip === 'STOC_INITIAL' ? '1' : '0'}` : ''}${family === 'bc' && draft.header.IdMasina ? `&account=${encodeURIComponent(draft.header.IdMasina)}` : ''}${state.mode === 'edit' ? `&exclude=${state.doc.id}` : ''}`, { headers: { 'X-Vercon-Version': '' } }));
       } catch (failure) {
-        if (returnOffer && !isCurrent()) return;
+        if ((returnOffer || addingNir) && !isCurrent()) return;
         if (returnOffer && failure?.reason === 'NUMBER_CHRONOLOGY') {
           draft.header.Numar = '';
           controls().input?._clearValue();
