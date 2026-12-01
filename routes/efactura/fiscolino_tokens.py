@@ -120,6 +120,29 @@ def refresh(conn, cur, cif, cfg, *, force):
     return _describe(cif, store.token_row(cur, cif), configured=True)
 
 
+def access_token(p_conn, p_cur, p_cif):
+    """A live access token for the server's own ANAF calls (SLICE-FS02-04). NEVER returned by a route.
+
+    Renews in the same window as `status`; a renewal that fails leaves a still valid access token in use.
+    Ends the transaction before returning, so no row stays locked while ANAF is called.
+    """
+    cfg = config()
+    row = _for_cif(store.token_row(p_cur, p_cif), p_cif)
+    now = store.utc_now()
+    if _can_refresh(row, now) and _refresh_due(row, now):
+        try:
+            refresh(p_conn, p_cur, p_cif, cfg, force=False)
+        except (TokenNecesar, TokenIndisponibil):
+            p_conn.rollback()
+            if not _is_access_valid(row, now):
+                raise
+        row = _for_cif(store.token_row(p_cur, p_cif), p_cif)
+    p_conn.commit()
+    if not _is_access_valid(row, store.utc_now()):
+        raise TokenNecesar("Firma nu are un token ANAF valabil. Obțineți-l din editorul firmei, fila e-Factura.")
+    return _crypto_token(lambda: cripto.decrypt(row["AccessTokenCrypt"], cfg.token_key))
+
+
 def status(conn, cur, cif):
     row = _for_cif(store.token_row(cur, cif), cif)
     try:

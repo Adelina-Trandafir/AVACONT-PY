@@ -1,16 +1,22 @@
 # routes/avacont/introducere_date/salarii/stat.py
 """
-The routes of the monthly pay roll (slice AV03-03; the Access form Salarii2015). They only read the request, call the load / calculation / save and answer.
+The routes of the monthly pay roll (slice AV03-03; the Access form Salarii2015, and AV03-06: the tree of Salarii2019). They only read the request, call the
+load / calculation / save / tree / rename / delete and answer.
 
     GET  /api/avacont/salarii/context?idsubunitate=<n>&an=<yyyy>
-        -> 200 { "subunitate": {idsubunitate, denumire, capitol, sursasector}, "forme": [{clsff, denumire}],
-                 "state": [{idsalariih, clsff, an, luna, explicatie, zecimale}] }
+        -> 200 { "subunitate": {idsubunitate, denumire, capitol, sursasector}, "forme": [{clsff, denumire}]   (the forms of the year, for a new pay roll),
+                 "state": [{idsalariih, clsff, formadenumire, an, luna, explicatie, zecimale, ang, va, pc, pn, arepn, diferit,
+                            stare, frunze: {ANG, VA, PC, PN}}] }   (every year, in the order of the tree; a state is nimic | tot | partial | diferit)
+    POST /api/avacont/salarii/stat/redenumeste   { idsalariih, luna, an, explicatie }   -> 200 { "idsalariih" }
+    POST /api/avacont/salarii/stat/sterge        { idsalariih }                         -> 200 { "idsalariih" }
+        409 = the pay roll has accounting operations or EDUSAL payments; nothing is deleted.
     GET  /api/avacont/salarii/stat?idsalariih=<n>                                              (a saved pay roll)
     GET  /api/avacont/salarii/stat?idsubunitate=<n>&clsff=<f>&an=<yyyy>&luna=<m>&zecimale=0|2  (a new one, from the template)
         -> 200 { "antet": {idsalariih | null, idsubunitate, clsff, an, luna, explicatie, zecimale}, "versiune": text,
                  "articole": [ { "ids", "clasificatie", "explicatie", "eroare" | null,
-                                 "randuri": [ { "cheie", "fel": "ANG" | "VA" | "PC" | "PN", "explicatie", "contdebit", "partdebit", "contcredit",
-                                                "partcredit", "cm", "idl" | null, "idlva" | null, "suma" | null, "salvat", "operatii": n,
+                                 "randuri": [ { "cheie", "fel": "ANG" | "VA" | "PC" | "PN", "explicatie", "contdebit", "contdebitden", "partdebit" (code),
+                                                "partdebitden", "contcredit", "contcreditden", "partcredit" (code), "partcreditden",
+                                                "cm", "idl" | null, "idlva" | null, "suma" | null, "salvat", "operatii": n,
                                                 "inregistrat": sum of the operations, "eroare" | null } ],
                                  "totaluri": { "va", "plati", "diferit" } } ],
                  "lasateafara": [ { "clasificatie", "explicatie", "motiv" } ] }
@@ -39,7 +45,7 @@ from utils.database import get_kbot_connection
 from ... import avacont_bp
 from ...common import json_utf8
 from ..operatii import NoteC
-from . import stat_calcul, stat_incarcare, stat_intrebari, stat_salvare
+from . import stat_arbore, stat_calcul, stat_gestiune, stat_incarcare, stat_intrebari, stat_salvare
 from .stat_model import Antet, StatEroare, versiune
 
 logger = logging.getLogger(__name__)
@@ -112,17 +118,20 @@ def _totaluri_json(art):
 
 def _stat_json(stat):
     def partener(id_partener):
-        if id_partener is None:
-            return ""
-        cod, denumire = stat.parteneri.get(id_partener, ("", ""))
-        return ("%s %s" % (cod, denumire)).strip()
+        """(code, name); both empty without a partner."""
+        return stat.parteneri.get(id_partener, ("", ""))
+
+    def cont(id_cont):
+        return stat.conturi.get(id_cont, "")
 
     a = stat.antet
     cheie_va = {r.idl: r.cheie for art in stat.articole for r in art.linii}
     articole = []
     for art in stat.articole:
-        randuri = [{"cheie": r.cheie, "fel": r.fel, "explicatie": r.explicatie, "contdebit": r.simbol_debit, "partdebit": partener(r.part_debit),
-                    "contcredit": r.simbol_credit, "partcredit": partener(r.part_credit), "cm": r.este_cm, "idl": r.idl,
+        randuri = [{"cheie": r.cheie, "fel": r.fel, "explicatie": r.explicatie, "contdebit": r.simbol_debit, "contdebitden": cont(r.cont_debit),
+                    "partdebit": partener(r.part_debit)[0], "partdebitden": partener(r.part_debit)[1], "contcredit": r.simbol_credit,
+                    "contcreditden": cont(r.cont_credit), "partcredit": partener(r.part_credit)[0], "partcreditden": partener(r.part_credit)[1],
+                    "cm": r.este_cm, "idl": r.idl,
                     "idlva": r.idl_va, "cheieva": cheie_va.get(r.idl_va), "suma": _numar(r.suma), "salvat": r.salvat, "operatii": len(r.operatii),
                     "inregistrat": _numar(sum((s for _, s in r.operatii), Decimal(0))) if r.operatii else None, "eroare": r.eroare}
                    for r in art.randuri()]
@@ -160,18 +169,14 @@ def _citire(lucru):
 @avacont_bp.route("/api/avacont/salarii/context", methods=["GET"])
 @require_session
 def get_salarii_context():
-    """The forms of the subunit and its pay rolls of the year."""
+    """The forms of the subunit in the year and the tree of its pay rolls."""
     def lucru(cursor):
         id_subunitate = _intreg(request.args.get("idsubunitate"), "idsubunitate")
         an = _intreg(request.args.get("an"), "an", 1000, 9999)
         sub = NoteC.subunitate_pentru(cursor, None, id_subunitate)
-        cursor.execute("SELECT IdSalariiH, ClsfF, An, Luna, Explicatie, Zecimale FROM TZ_Salarii WHERE IdSubunitate = %s AND An = %s "
-                       "ORDER BY ClsfF, Luna DESC, IdSalariiH DESC", (id_subunitate, an))
-        state = [{"idsalariih": r["IdSalariiH"], "clsff": r["ClsfF"], "an": r["An"], "luna": r["Luna"], "explicatie": r["Explicatie"],
-                  "zecimale": r["Zecimale"]} for r in cursor.fetchall()]
         return {"subunitate": {"idsubunitate": sub["IdSubunitate"], "denumire": sub["Denumire"], "capitol": sub["Capitol"],
                                "sursasector": sub["SursaSector"]},
-                "forme": stat_incarcare.forme(cursor, sub, an), "state": state}
+                "forme": stat_incarcare.forme(cursor, sub, an), "state": stat_arbore.state(cursor, id_subunitate)}
 
     return _raspuns("context", "Eroare la citirea datelor pentru salarii", lambda: _citire(lucru))
 
@@ -244,3 +249,44 @@ def post_salarii_stat_salveaza():
         return rezultat
 
     return _raspuns("salvare", "Eroare la salvarea statului de salarii", lucru)
+
+
+def _scriere(eticheta, lucru):
+    """`lucru(cursor, corp)` inside the one transaction of the accounting writes."""
+    db_name = g.session.db_name
+    user = g.session.username
+
+    def tranzactie():
+        corp = _corp()
+        with NoteC.salvare(db_name) as conn:
+            rezultat = lucru(conn.cursor(dictionary=True), corp)
+        logger.info("[avacont.salarii] %s by %s: statul %s, %s", db_name, user, rezultat["idsalariih"], eticheta)
+        return rezultat
+
+    return tranzactie
+
+
+@avacont_bp.route("/api/avacont/salarii/stat/redenumeste", methods=["POST"])
+@require_session
+def post_salarii_stat_redenumeste():
+    """Changes the month, the year and the explanation of a saved pay roll."""
+    def lucru(cursor, corp):
+        id_stat = _intreg(corp.get("idsalariih"), "idsalariih")
+        luna = _intreg(corp.get("luna"), "luna", 0, 99)
+        an = _intreg(corp.get("an"), "an", 1000, 9999)
+        explicatie = str(corp.get("explicatie") or "").strip()
+        if not explicatie or len(explicatie) > 100:
+            raise StatEroare("Explicația statului trebuie să aibă între 1 și 100 de caractere.", "CAMP", 400)
+        return stat_gestiune.redenumeste(cursor, id_stat, luna, an, explicatie)
+
+    return _raspuns("redenumire", "Eroare la redenumirea statului de salarii", _scriere("redenumit", lucru))
+
+
+@avacont_bp.route("/api/avacont/salarii/stat/sterge", methods=["POST"])
+@require_session
+def post_salarii_stat_sterge():
+    """Deletes a pay roll that has nothing booked on it."""
+    def lucru(cursor, corp):
+        return stat_gestiune.sterge(cursor, _intreg(corp.get("idsalariih"), "idsalariih"))
+
+    return _raspuns("stergere", "Eroare la ștergerea statului de salarii", _scriere("sters", lucru))

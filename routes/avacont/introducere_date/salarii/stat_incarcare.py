@@ -182,6 +182,14 @@ def _parteneri(cursor, stat):
         stat.parteneri = {r["IdPartener"]: (r["CodPartener"] or "", r["DenumirePartener"] or "") for r in cursor.fetchall()}
 
 
+def _nume_conturi(cursor, stat):
+    """The names of the accounts of the rows, for the window (slice AV03-06)."""
+    ids = {c for a in stat.articole for r in a.randuri() for c in (r.cont_debit, r.cont_credit) if c is not None}
+    if ids:
+        cursor.execute("SELECT IdCont, Denumire FROM TZ_PlanCont WHERE IdCont IN (" + _marcaje(ids) + ")", sorted(ids))
+        stat.conturi = {r["IdCont"]: r["Denumire"] or "" for r in cursor.fetchall()}
+
+
 def incarca(cursor, antet):
     """The pay roll of a header (saved: antet.id_stat; new: no id_stat). `cursor` is a dictionary cursor."""
     sub = NoteC.subunitate_pentru(cursor, None, antet.id_subunitate)
@@ -214,6 +222,7 @@ def incarca(cursor, antet):
     stat.articole.sort(key=lambda a: (a.clasificatie, a.ids))
     _operatii(cursor, stat)
     _parteneri(cursor, stat)
+    _nume_conturi(cursor, stat)
     return stat
 
 

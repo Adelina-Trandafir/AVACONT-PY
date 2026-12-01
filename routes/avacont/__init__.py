@@ -55,3 +55,5 @@ from .configurari.sablon_salarii import sablon_salarii  # noqa: E402,F401
 # introducere_date/salarii/  (slice AV03-03; the Access form Salarii2015; tables of AV03-02 / AV03-11)
 #   stat.py -> GET /api/avacont/salarii/context, GET .../stat, POST .../stat/calculeaza, POST .../stat/salveaza
 from .introducere_date.salarii import stat as salarii_stat  # noqa: E402,F401
+#   documente_rute.py -> GET /api/avacont/salarii/documente, POST .../documente/adauga | sterge-operatie | sterge-document (slice AV03-06)
+from .introducere_date.salarii import documente_rute as salarii_documente  # noqa: E402,F401

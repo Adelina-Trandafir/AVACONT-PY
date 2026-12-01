@@ -111,7 +111,8 @@ def detalii(cursor, sid, an, id_oper, blocheaza=False):
     doc = document(cursor, sid, an, cheie["IdDocument"], blocheaza)
     blocare = " FOR UPDATE" if blocheaza else ""
     cursor.execute("SELECT IdOper, IdDocument, IdJurnal, IdClsf, Explicatie, Compartiment, DataOperatie, Tip, Fel, "
-                   "Cfpp, Chelt, IdOrdTbl, UpdatedAt FROM TZ_Oper WHERE IdDocument = %s ORDER BY IdOper" + blocare, (doc["IdDocument"],))
+                   "Cfpp, Chelt, IdOrdTbl, IdSalarii, IdSalariiLinie, UpdatedAt FROM TZ_Oper WHERE IdDocument = %s ORDER BY IdOper" + blocare,
+                   (doc["IdDocument"],))
     operatii = cursor.fetchall()
     operatie = next((r for r in operatii if r["IdOper"] == id_oper), None)
     if operatie is None:
@@ -147,9 +148,13 @@ def detalii(cursor, sid, an, id_oper, blocheaza=False):
     editare_evidentiere = evidentiere and len(facturi) <= 1 and not (doc["DocumentPlatit"] or alocari or op or platita or plata_pe_factura)
     # SLICE-AV08-02: the last closing document (CCV at the date of the last closing) is edited like in Access: its lines and its header, not its document
     editare_inchidere = document_inchidere and inchidere is not None and doc["DataDocument"] == inchidere and not (facturi or alocari or op)
+    # SLICE-AV03-06 (operator, 30.11.2026): an operation tied to a pay roll is edited here, as the Access form Note edits it. The save writes the operation in
+    # place and never touches its Fel / IdSalarii / IdSalariiLinie, so the tie stays; its document is not changed from the editor.
+    salarii = bool(operatie["IdSalarii"] or operatie["IdSalariiLinie"])
     stare = json.dumps([doc, operatii, linii, facturi, alocari, op, plata_pe_factura, platita], sort_keys=True, default=str)
     motiv = ""
-    if doc["IdSalariiAccess"] or operatie["Fel"] or (not tip_manual and (tip not in TIPURI_EDITEZ or tip_oper not in TIPURI_EDITEZ)):
+    if not salarii and (doc["IdSalariiAccess"] or operatie["Fel"]
+                        or (not tip_manual and (tip not in TIPURI_EDITEZ or tip_oper not in TIPURI_EDITEZ))):
         motiv = "Operația aparține unui flux contabil cu reguli proprii."
     elif operatie["IdOrdTbl"]:
         motiv = "Operația are o ordonanțare generată."
@@ -165,9 +170,10 @@ def detalii(cursor, sid, an, id_oper, blocheaza=False):
         avertisment = "Atenție: operația este dintr-un an anterior, care este închis."
     return {"Operatie": operatie, "Document": doc, **linii, "Facturi": facturi, "Alocari": alocari, "OP": op,
             "NrOperatiiDocument": len(operatii), "OperatiiDocument": operatii,
-            "EditareCompleta": structura or editare_evidentiere or editare_inchidere,
-            "EditareDocument": structura or editare_evidentiere, "Evidentiere": evidentiere, "Inchidere": document_inchidere,
-            "SchimbareTip": bool(structura and len(operatii) == 1 and not (doc["DocumentPlatit"] or platita)),
+            "EditareCompleta": structura or editare_evidentiere or editare_inchidere
+            or (salarii and not (facturi or alocari or op or platita or document_inchidere)),
+            "EditareDocument": (structura or editare_evidentiere) and not salarii, "Evidentiere": evidentiere, "Inchidere": document_inchidere,
+            "SchimbareTip": bool(structura and not salarii and len(operatii) == 1 and not (doc["DocumentPlatit"] or platita)),
             "Refuz": motiv, "Avertisment": avertisment, "Versiune": sha256(stare.encode("utf-8")).hexdigest()}
 
 

@@ -12,7 +12,7 @@ from routes.auth.ratelimit import LIMITER
 from routes.portal.certificat import _CertError, _presented
 from routes.portal.portal import TOKEN_HEADER, _fail, _ip, _json
 
-from . import fiscolino_store as store, fiscolino_tokens as tokens
+from . import fiscolino_primite as received, fiscolino_store as store, fiscolino_tokens as tokens
 from .tokens import EfEroare
 
 fiscolino_efactura_bp = Blueprint("fiscolino_efactura", __name__)
@@ -20,6 +20,7 @@ logger = logging.getLogger(__name__)
 
 _TOKEN_PATH = "/api/fiscolino/efactura/token/"
 _UNIT_PATH = "/api/fiscolino/efactura/unitate/"
+_RECEIVED_PATH = "/api/fiscolino/efactura/primite/"
 _CERT_HOST = "cert.k-bot.ro"
 _SESSION = re.compile(r"[A-Za-z0-9_-]{43}")
 _CIF = re.compile(r"[0-9]{2,13}")
@@ -126,7 +127,8 @@ def _authenticated(require_unit):
                 username, fingerprint = identity
                 if require_unit and not store.user_has_unit(cur, username, cif):
                     return _fail("CIF_INTERZIS", "Contul FISCOLINO nu are acces la CIF-ul din editor.", 403)
-                return _json(fn(conn, cur, username, cif, fingerprint))
+                answer = fn(conn, cur, username, cif, fingerprint)
+                return answer if isinstance(answer, Response) else _json(answer)
         return dispatch
     return decorate
 
@@ -176,6 +178,19 @@ def token_code(conn, cur, username, cif, fingerprint):
 @_for_company
 def token_refresh(conn, cur, username, cif, fingerprint):
     return tokens.refresh(conn, cur, cif, tokens.config(), force=True)
+
+
+@fiscolino_efactura_bp.route(_RECEIVED_PATH + "mesaje", methods=["GET"])
+@_for_company
+def received_messages(conn, cur, username, cif, fingerprint):
+    return received.messages(conn, cur, cif)
+
+
+@fiscolino_efactura_bp.route(_RECEIVED_PATH + "descarcare", methods=["GET"])
+@_for_company
+def received_download(conn, cur, username, cif, fingerprint):
+    data = received.download(conn, cur, cif, request.args.get("id", ""), request.args.get("bilet", ""))
+    return Response(data, mimetype="application/zip")
 
 
 @fiscolino_efactura_bp.route(urlsplit(tokens.CALLBACK_URL).path, methods=["GET"])

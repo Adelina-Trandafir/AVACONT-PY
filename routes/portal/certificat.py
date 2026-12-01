@@ -4,7 +4,14 @@ Sign-in to the web area with a qualified digital certificate (slice 0110-04).
     GET  /api/portal/certificat/stare            -> does this connection carry a certificate, is it enrolled
     POST /api/portal/certificat/inroleaza        -> remembers this connection's certificate for the user
     POST /api/portal/certificat/login            -> the portal session, no password, no code
+    POST /api/portal/certificat/kbot             {db_name, machine} -> the K-BOT desktop session (slice 0097-13)
     POST /api/portal/certificat/dezactiveaza     {id}
+
+THE DESKTOP APPLICATION (slice 0097-13) uses these same routes: it enrols and switches off through
+a portal session (password + code) and lists the user's units through `login` + `/api/portal/me`.
+Only `kbot` is its own: it opens the bearer session the desktop data routes trust, which a portal
+token is not. It is accepted on the certificate host only, because the X-SSL-* headers are trusted
+only where nginx sets them.
 
 WHAT nginx DOES. It terminates TLS, asks the browser for a client certificate
 (`ssl_verify_client optional`), checks the chain against the qualified authorities it trusts
@@ -39,17 +46,19 @@ import hashlib
 import logging
 import re
 from datetime import datetime, timezone
-from urllib.parse import unquote
+from urllib.parse import unquote, urlsplit
 
 import mysql.connector
 from flask import request
 
-from routes.auth import mailer
+from routes.auth import account_state, mailer
 from routes.auth.auth import COMMON_DB, log_action
 from routes.auth.ratelimit import LIMITER
+from routes.auth.session_store import STORE, SCOPE_FULL
 from utils.database import get_kbot_comun_connection, get_kbot_connection
 
-from .portal import _fail, _ip, _json, _live_session, _slide, _user_units, open_session, portal_bp
+from .portal import (_fail, _ip, _json, _live_session, _origin_setting, _slide, _user_units,
+                     open_session, portal_bp)
 
 logger = logging.getLogger(__name__)
 
@@ -57,6 +66,9 @@ _MSG_NO_CERT = "Browserul nu a trimis niciun certificat."
 _MSG_BAD_CERT = "Certificatul nu a putut fi validat."
 _MSG_EXPIRED = "Certificatul a expirat. Autentificați-vă cu parola și codul, apoi înrolați certificatul nou."
 _MSG_UNKNOWN = "Certificatul nu este înrolat. Autentificați-vă cu parola și codul și înrolați-l."
+
+# Slice 0097-13: the host where nginx asks for the certificate, when PORTAL_CERT_ORIGIN is not set.
+_DEFAULT_CERT_ORIGIN = "https://cert.k-bot.ro"
 
 _PEM_BODY = re.compile(r"-----BEGIN CERTIFICATE-----(.+?)-----END CERTIFICATE-----", re.DOTALL)
 _DN_EMAIL = re.compile(r"(?:^|[,/])\s*(?:emailAddress|E)=([^,/]+)", re.IGNORECASE)
@@ -245,18 +257,18 @@ def certificat_inroleaza():
 # ---------------------------------------------------------------------------
 # Sign-in with the certificate
 # ---------------------------------------------------------------------------
-@portal_bp.route("/api/portal/certificat/login", methods=["POST"])
-def certificat_login():
-    ip = _ip()
+def _enrolled_user(ip):
+    """The user of the certificate this connection carries: `(email, who, None)` for an enrolled,
+    active one (`who` is the rate limiter's key), else `(None, None, <refusal>)`."""
     try:
         cert = _presented()
     except _CertError as err:
-        return _refuse(err)
+        return None, None, _refuse(err)
 
     # The rate limit is per (address, certificate): a stolen-certificate probe is slowed like a password one.
     who = "cert:" + cert["amprenta"][:16]
     if LIMITER.is_blocked(ip, who):
-        return _fail("RATE_LIMITED", "Prea multe încercări eșuate. Reîncercați peste 15 minute.", 429)
+        return None, None, _fail("RATE_LIMITED", "Prea multe încercări eșuate. Reîncercați peste 15 minute.", 429)
 
     conn = None
     try:
@@ -271,7 +283,7 @@ def certificat_login():
             conn.commit()
     except mysql.connector.Error as err:
         logger.error("portal certificate login: lookup failed: %s", err)
-        return _fail("DB_ERROR", "Certificatul nu a putut fi verificat. Reîncercați.", 500)
+        return None, None, _fail("DB_ERROR", "Certificatul nu a putut fi verificat. Reîncercați.", 500)
     finally:
         if conn is not None and conn.is_connected():
             conn.close()
@@ -282,9 +294,18 @@ def certificat_login():
         log_action(email, None, "PORTAL_AUTH_FAIL",
                    detalii="certificate " + ("switched off" if row is not None else "not enrolled"),
                    rezultat="EROARE", ip=ip)
-        return _fail("CERT_NEINROLAT", _MSG_UNKNOWN, 401)
+        return None, None, _fail("CERT_NEINROLAT", _MSG_UNKNOWN, 401)
 
-    email = row["UN"]
+    return row["UN"], who, None
+
+
+@portal_bp.route("/api/portal/certificat/login", methods=["POST"])
+def certificat_login():
+    ip = _ip()
+    email, who, refusal = _enrolled_user(ip)
+    if refusal is not None:
+        return refusal
+
     try:
         units = _user_units(email)
     except mysql.connector.Error as err:
@@ -298,6 +319,79 @@ def certificat_login():
 
     LIMITER.record_success(ip, who)
     return open_session(email, units, ip, how="certificate")
+
+
+# ---------------------------------------------------------------------------
+# Slice 0097-13: the desktop application signs in with the certificate
+# ---------------------------------------------------------------------------
+def _cert_host():
+    return urlsplit(_origin_setting("PORTAL_CERT_ORIGIN") or _DEFAULT_CERT_ORIGIN).netloc.lower()
+
+
+def _unit_access(email, db_name):
+    """(Unitati_Utilizatori row, Unitati row) of one unit of the user; (None, None) when it is not
+    theirs, (row, None) when the unit is not registered."""
+    conn = None
+    try:
+        conn = get_kbot_comun_connection()
+        cur = conn.cursor(dictionary=True)
+        cur.execute("SELECT Rol, LastSS FROM Unitati_Utilizatori WHERE UN = %s AND DC = %s", (email, db_name))
+        access = cur.fetchone()
+        if access is None:
+            return None, None
+        cur.execute("SELECT NumeUnitate, CF FROM Unitati WHERE DC = %s", (db_name,))
+        return access, cur.fetchone()
+    finally:
+        if conn is not None and conn.is_connected():
+            conn.close()
+
+
+@portal_bp.route("/api/portal/certificat/kbot", methods=["POST"])
+def certificat_kbot():
+    """Body: {"db_name", "machine"}. The same checks and the same answer as /api/auth/login, with
+    the certificate in place of the password."""
+    if request.host.lower() != _cert_host():
+        return _fail("HOST_INVALID", "Folosiți hostul de autentificare cu certificat.", 404)
+
+    ip = _ip()
+    email, who, refusal = _enrolled_user(ip)
+    if refusal is not None:
+        return refusal
+
+    data = request.get_json(silent=True)
+    data = data if isinstance(data, dict) else {}
+    db_name = str(data.get("db_name") or "").strip()
+    machine = str(data.get("machine") or "").strip()
+    if not db_name:
+        return _fail("DATE_INCOMPLETE", "Unitatea nu a fost aleasă.", 400)
+
+    try:
+        must_change, auth_version = account_state.get_state(email)
+        # An account still on its initial password changes it first, with the password sign-in.
+        if must_change:
+            LIMITER.record_success(ip, who)
+            return _fail("PASSWORD_CHANGE_REQUIRED",
+                         "Contul are încă parola inițială. Intrați cu utilizator și parolă și schimbați-o.", 403)
+        access, unit = _unit_access(email, db_name)
+    except mysql.connector.Error as err:
+        logger.error("K-BOT certificate login of %s: %s", mailer.mask_address(email), err)
+        return _fail("DB_ERROR", "Autentificarea nu a putut fi făcută. Reîncercați.", 500)
+
+    # The certificate itself is good: a unit refusal is not a failed credential.
+    LIMITER.record_success(ip, who)
+    if access is None:
+        log_action(email, db_name, "ACCESS_DENIED", detalii="certificate", rezultat="EROARE",
+                   masina=machine, ip=ip)
+        return _fail("ACCESS_DENIED", "Nu aveți acces la această unitate.", 403)
+    if unit is None:
+        logger.error("certificate login: DC %s in Unitati_Utilizatori but missing from Unitati", db_name)
+        return _fail("UNIT_UNKNOWN", "Unitate neconfigurată.", 500)
+
+    context = {"DbName": db_name, "NumeUnitate": unit["NumeUnitate"], "CF": unit["CF"], "Role": access["Rol"]}
+    token, _session = STORE.create(username=email, password="", id_unitate=0, db_name=db_name,
+                                   ctx=context, pcname=machine, scope=SCOPE_FULL, auth_version=auth_version)
+    log_action(email, db_name, "LOGIN", detalii="certificate", masina=machine, ip=ip)
+    return _json({"Token": token, "SessionContext": context, "LastSS": access["LastSS"]})
 
 
 # ---------------------------------------------------------------------------

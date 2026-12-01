@@ -112,6 +112,7 @@ class Stat:
     articole: list = field(default_factory=list)
     lasate_afara: list = field(default_factory=list)   # [(clasificatie, explicatie, motiv)]
     parteneri: dict = field(default_factory=dict)      # IdPartener -> (code, name)
+    conturi: dict = field(default_factory=dict)        # IdCont -> name of the account (shown only; not part of the fingerprint)
 
     def randuri_dupa_cheie(self):
         """{key: (article, row)} in the order of the window."""

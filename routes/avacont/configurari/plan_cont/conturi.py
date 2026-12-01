@@ -4,7 +4,8 @@ The chart of accounts of a subunit (slice AV01-04, table TZ_PlanCont, sql/AVACON
 
 One row = one full account. The base account is a code of AVACONT_COMUN.DefaCont (7 digits);
 the row adds, when the base account asks for them, the functional (ClsfF) and economic (ClsfE)
-classification, and an optional analytic. The symbol of the account is written HERE, never by the client:
+classification, and an optional analytic. ClsfF holds a functional code (DefaClsfF) or a revenue one (DefaClsfV),
+with no foreign key on the column (slice ME08-01). The symbol of the account is written HERE, never by the client:
 
     SimbolCont = Cont + SursaSector of the ACCOUNT + [ClsfF] + [ClsfE] + [ "." + Analitic ]
     e.g. 1170000 + 01A  ->  117000001A        (checked on the Access plan, baza2026.accdb)
@@ -106,8 +107,13 @@ def get_nomenclator_conturi():
                        "  FROM AVACONT_COMUN.DefaCont ORDER BY Simbol")
         conturi = [{"simbol": int(r[0]), "denumire": r[1] or "", "tip": r[2] or "",
                     "clsff": int(r[3]), "clsfe": int(r[4])} for r in cursor.fetchall()]
-        cursor.execute("SELECT ClsfF, Denumire FROM AVACONT_COMUN.DefaClsfF ORDER BY ClsfF")
-        clsff = [{"cod": r[0], "denumire": r[1] or ""} for r in cursor.fetchall()]
+        # Slice ME08-01: the expense codes, then the revenue codes the expense list does not have.
+        cursor.execute("SELECT ClsfF, Denumire FROM AVACONT_COMUN.DefaClsfF "
+                       "UNION ALL "
+                       "SELECT V.ClsfV, V.DENUMIREA FROM AVACONT_COMUN.DefaClsfV V "
+                       " WHERE NOT EXISTS (SELECT 1 FROM AVACONT_COMUN.DefaClsfF F WHERE F.ClsfF = V.ClsfV) "
+                       "ORDER BY 1")
+        clsff =[{"cod": r[0], "denumire": r[1] or ""} for r in cursor.fetchall()]
         cursor.execute("SELECT ClsfE, Denumire FROM AVACONT_COMUN.DefaClsfE ORDER BY ClsfE")
         clsfe = [{"cod": r[0], "denumire": r[1] or ""} for r in cursor.fetchall()]
         cursor.execute("SELECT SursaSector, Denumire FROM AVACONT_COMUN.DefaSursaSector ORDER BY SursaSector")
@@ -244,13 +250,20 @@ def post_cont():
         if v["clsfe"] and not v["clsff"]:
             conn.rollback()
             return json_utf8({"error": "Clasificația economică nu se poate folosi fără cea funcțională."}, 400)
-        for nume, valoare, tabel, coloana in (("ClsfF", v["clsff"], "DefaClsfF", "ClsfF"),
-                                              ("ClsfE", v["clsfe"], "DefaClsfE", "ClsfE")):
-            if valoare:
+        # Slice ME08-01: ClsfF of an account is an expense code (DefaClsfF) or a revenue one (DefaClsfV).
+        for nume, valoare, surse_cod in (("ClsfF", v["clsff"], (("DefaClsfF", "ClsfF"), ("DefaClsfV", "ClsfV"))),
+                                         ("ClsfE", v["clsfe"], (("DefaClsfE", "ClsfE"),))):
+            if not valoare:
+                continue
+            gasit = False
+            for tabel, coloana in surse_cod:
                 cursor.execute(f"SELECT 1 FROM AVACONT_COMUN.{tabel} WHERE {coloana} = %s LIMIT 1", (valoare,))
-                if not cursor.fetchone():
-                    conn.rollback()
-                    return json_utf8({"error": f"{nume} «{valoare}» nu există în nomenclator."}, 400)
+                if cursor.fetchone():
+                    gasit = True
+                    break
+            if not gasit:
+                conn.rollback()
+                return json_utf8({"error": f"{nume} «{valoare}» nu există în nomenclator."}, 400)
 
         # Analytic on a supplier account (401*) or an expense / revenue account is unusual: ask once.
         cifre = str(v["cont"])
