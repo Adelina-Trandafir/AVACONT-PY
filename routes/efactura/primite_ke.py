@@ -21,6 +21,8 @@ import logging
 import re
 from decimal import Decimal, ROUND_HALF_UP
 
+from utils import furnizori
+
 from . import facturi as F
 from . import primite, primite_ubl
 from .tokens import EfEroare
@@ -281,7 +283,8 @@ def _angajamente_candidate(cursor, row, links):
     for item in cursor.fetchall():
         found.setdefault(item["CodAngajament"], "ddf")
     if row["CuiNormalizat"] and _are_legaturi_furnizor(cursor):
-        cursor.execute("SELECT DISTINCT CodAng FROM Parteneri_Angajamente WHERE CodFiscal = %s", (row["CuiNormalizat"],))
+        cursor.execute("SELECT DISTINCT L.CodAng FROM Parteneri_Angajamente L JOIN AVACONT_COMUN.Furnizori F ON F.IdFurnizor = L.IdFurnizor "
+                       "WHERE F.CodFiscal = %s AND EXISTS (SELECT 1 FROM Parteneri P WHERE P.IdFurnizor = F.IdFurnizor)", (furnizori.cf_furnizor(row["CuiNormalizat"]),))
         for item in cursor.fetchall():
             if item["CodAng"]:
                 found.setdefault(item["CodAng"], "furnizor")

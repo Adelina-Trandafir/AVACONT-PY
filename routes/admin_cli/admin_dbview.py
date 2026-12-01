@@ -30,7 +30,7 @@ from datetime import date, datetime, timedelta
 from decimal import Decimal
 
 from routes.admin_cli.admin_common import AdminError, _iso, _q, _resolve_db, _rows
-from routes.schema_sync.schema_common import connect
+from routes.schema_sync.schema_common import COMMON_DB, connect
 
 MAX_PAGE = 5000
 DEFAULT_PAGE = 1000
@@ -60,6 +60,9 @@ def _i(value):
 
 
 def _one_db(conn, wanted):
+    # The common schema is readable here (read-only browser): the page shows it when the root of the tree is chosen.
+    if (wanted or "").casefold() == COMMON_DB.casefold():
+        return COMMON_DB
     dbs = _resolve_db(conn, wanted)
     if (wanted or "").upper() == "ALL" or len(dbs) != 1:
         raise AdminError("Alegeți o singură bază.")

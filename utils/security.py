@@ -7,7 +7,7 @@ for its own routes only:
 
   * require_admin        X-Admin-Token == config.ADMIN_TOKEN   administration tools (KBotAdmin, migrator)
   * require_access_sync  X-Access-Key  == config.ACCESS_SYNC_KEY   the Access application's sync of
-                         classifications and partners (routes/clasificatii.py, routes/parteneri.py)
+                         classifications (routes/clasificatii.py; the partners route was removed in AV19-05)
 
 A credential that is unset or empty makes its routes refuse everything (never "open").
 """

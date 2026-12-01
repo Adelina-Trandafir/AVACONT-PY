@@ -8,12 +8,13 @@ The client sends ONLY the fiscal code. The name and the address always come from
 partners.py) and the Cod partener is the next free one, computed again under the lock. The fiscal code is checked against EVERY
 Parteneri row of the database (every unit of the client, hidden ones included) before the insert, so two sessions cannot add the same
 supplier. A code that exists only as a HIDDEN row is not added twice: the row is made visible again (audited). Only the Parteneri
-row is written: the commitment codes (Parteneri_Angajamente) and the balances belong to the accountant and are never touched here.
+row and its supplier (AVACONT_COMUN.Furnizori, slice AV19-05) are written: the commitment codes (Parteneri_Angajamente) and the balances belong to the accountant and are never touched here.
 The same `create` (with `if_missing`) is used by the save of a NIR started from an e-invoice whose supplier is new.
 """
 from contextlib import contextmanager
 
 from flask import g, request
+from utils import furnizori
 from utils import vercon_suppliers as suppliers
 
 from .capabilities import FormUnavailable
@@ -154,9 +155,11 @@ def register(bp, guard, scoped, open_db):
             if found is None:
                 raise NomError('SUPPLIER_CHANGED', 'Lista furnizorilor s-a schimbat între timp. Reîncercați.', 409)
             number = next_code(cursor, unit['IdUnitate'])
-            cursor.execute('INSERT INTO Parteneri (IdUnitate,CodPartener,DenumirePartener,CodFiscal,Adresa,Tip,Ascuns,Provenienta) '
-                           "VALUES (%s,%s,%s,%s,%s,'1',0,%s)",
-                           (unit['IdUnitate'], number, found['denumire'], code, found['adresa'] or None, PROVENANCE))
+            # AV19-05 (plan §7): the supplier is written once for all the institutions; two sessions that save the same one get the same row.
+            id_furnizor = furnizori.id_of(cursor, code) or furnizori.write_from_answer(cursor, code, found, found['_entry'])
+            cursor.execute('INSERT INTO Parteneri (IdUnitate,CodPartener,DenumirePartener,CodFiscal,Adresa,Tip,Ascuns,IdFurnizor,Provenienta) '
+                           "VALUES (%s,%s,%s,%s,%s,'1',0,%s,%s)",
+                           (unit['IdUnitate'], number, found['denumire'], code, found['adresa'] or None, id_furnizor, PROVENANCE))
             audit(cursor, who, 'supplier.create', 'Parteneri', cursor.lastrowid, None,
                   {'CodPartener': number, 'CodFiscal': code, 'DenumirePartener': found['denumire'], 'Adresa': found['adresa']},
                   None, request.headers.get('X-Request-Id'))

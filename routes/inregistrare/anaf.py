@@ -98,7 +98,7 @@ def is_valid_cf(cf) -> bool:
     return bool(cf) and MIN_CF_DIGITS <= len(cf) <= MAX_CF_DIGITS
 
 
-def lookup(cf, when=None, url=None, timeout=None, missing_is_404=False, strict_missing=False) -> dict:
+def lookup(cf, when=None, url=None, timeout=None, missing_is_404=False, strict_missing=False, with_entry=False):
     """
     Asks ANAF about one fiscal code and answers the fields the page shows.
 
@@ -109,6 +109,7 @@ def lookup(cf, when=None, url=None, timeout=None, missing_is_404=False, strict_m
     knows it but names nothing, and AnafUnavailable for every transport failure, for
     an `<html>` page and for a body that is not the JSON object v9 promises. With `missing_is_404` an HTTP 404 is read as
     "ANAF does not know this code" (what v9 answers for some codes that do not exist) and is not logged as an error.
+    `with_entry` (slice AV19-05) answers `(fields, entry)`, the entry of `found` exactly as ANAF sent it (AVACONT_COMUN.Furnizori.RaspunsAnaf).
     `strict_missing` requires the requested code in `notFound` before raising AnafNotFound;
     it is used only by VERCON's restricted partner editor. Nothing
     is swallowed: each one keeps the original error chained to it and is logged here
@@ -172,7 +173,7 @@ def lookup(cf, when=None, url=None, timeout=None, missing_is_404=False, strict_m
     if not fields["denumire"]:
         logger.error("ANAF found CF %s but gave no denumire", cf)
         raise AnafIncomplete(cf)
-    return fields
+    return (fields, found[0]) if with_entry else fields
 
 
 def _fields(entry) -> dict:

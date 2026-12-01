@@ -26,7 +26,7 @@ from routes.efactura.primite_parteneri import rezolva as rezolva_partener
 from routes.efactura.tokens import EfEroare
 
 from . import NoteC
-from .NoteC_contari_ajutatoare import (CONTARI_SQL, MAX_FACTURI, MODURI, MIN_EXPLICATIE_OP, MAX_EXPLICATIE_OP, _dec, _num, _GEMENI, text_op, numar_document, _iso, _ids, _opt_int, _marks, _facturi, _salvat, _sabloane, _clasificatii, _coduri, _sugestie, _parti, _linii_sablon, _simbol, _partener_text, _operatie)
+from .NoteC_contari_ajutatoare import (CONTARI_SQL, MAX_FACTURI, MODURI, MIN_EXPLICATIE_OP, MAX_EXPLICATIE_OP, _dec, _num, _GEMENI, text_op, numar_document, _iso, _ids, _opt_int, _marks, _facturi, _salvat, _sabloane, _clasificatii, _sugestie, _parti, _linii_sablon, _simbol, _partener_text, _operatie)
 
 logger = logging.getLogger(__name__)
 
@@ -45,7 +45,8 @@ def _conexiune(dc, conn=None):
 
 
 def calcul_contari(dc, body, role, conn=None, interne=None, blocheaza=False, fara_plata=False):
-    """Everything the page «Contari» shows for the ticked invoices. body: {ids, idClsf?, idSablonE?, idSablonP?, platit?: {id: value}, an?, idSubunitate?, idPartener?}.
+    """Everything the page «Contari» shows for the ticked invoices. body: {ids, idClsf?, idSablonE?, idSablonP?, platit?: {id: value}, an?, idSubunitate?, idPartener?,
+    idLegInd? (the angajament code chosen among several), idCont? (the partner's account chosen)}.
     The save (01EF-04) calls it with its own connection (`conn`), `blocheaza` (the invoices are locked), `fara_plata` (no payment template, no payment warnings) and an
     `interne` dict that receives the objects it needs (invoices, exact rests, partner, classification, subunit, dates)."""
     ids = _ids(body.get("ids"))
@@ -54,6 +55,7 @@ def calcul_contari(dc, body, role, conn=None, interne=None, blocheaza=False, far
         raise EfEroare("Câmpul «mod» nu este valid.", "CAMP_INVALID", 400)
     protectie = bool(body.get("protectie"))   # the tick «Protectie contari Plati/Receptii» of the operator (Setari > Aplicatie)
     id_clsf = _opt_int(body, "idClsf")
+    id_leg_ind, id_cont = _opt_int(body, "idLegInd"), _opt_int(body, "idCont")   # AV19-01
     id_e = _opt_int(body, "idSablonE")
     id_p = None if (fara_plata or mod == "evidentiere") else _opt_int(body, "idSablonP")
     an = _opt_int(body, "an")
@@ -73,8 +75,8 @@ def calcul_contari(dc, body, role, conn=None, interne=None, blocheaza=False, far
         except NoteC.PlatiEroare as err:
             raise EfEroare(str(err), err.reason, err.status) from err
         cui = (facturi[0]["CuiNormalizat"] or "").strip()
-        # The partner is found by TAX CODE ONLY (hidden ones too): the one named in the body (`idPartener`), else the one kept for the code, else the only one;
-        # several and none kept: None and the operator chooses.
+        # The partner is found by TAX CODE ONLY (hidden ones too): the one named in the body (`idPartener`), else the only one;
+        # several: None and the operator chooses, every time.
         candidati, partener = rezolva_partener(cursor, cui, _opt_int(body, "idPartener"))
         # The subunit in force (chosen in the title bar; the booking belongs to it): only ITS templates and the classifications of ITS sector+source are offered.
         subunitate = None
@@ -146,8 +148,14 @@ def calcul_contari(dc, body, role, conn=None, interne=None, blocheaza=False, far
                                  "Text": "ATENȚIE! Factura %s apare de mai multe ori în lista primită de la ANAF (același număr, dată și valoare)." % nr})
 
         # classification, templates, codes
-        sabloane_e, sabloane_p, coduri, operatii = [], [], None, []
-        cont_iban = (partener or {}).get("ContIBAN", "")
+        sabloane_e, sabloane_p, operatii = [], [], []
+        # AV19-01: the angajament code of the classification and the account; before a classification, the partner's proposed account
+        try:
+            plata_info = NoteC.cont_si_coduri(cursor, (partener or {}).get("IdPartener"), clsf["IdClsf"] if clsf else None,
+                                              id_leg_ind if clsf else None, id_cont)
+        except NoteC.NoteCEroare as err:
+            raise EfEroare(str(err), err.reason, err.status) from err
+        coduri, cont_iban = plata_info["Coduri"], plata_info["ContIBAN"]
         if clsf is not None:
             slot = index[(clsf["Cheie"], clsf["SS"])]
             sabloane_e, sabloane_p = slot["E"], slot["P"]
@@ -160,15 +168,14 @@ def calcul_contari(dc, body, role, conn=None, interne=None, blocheaza=False, far
             if id_e is None and len(sabloane_e) == 1 and mod != "plata":   # a payment alone has no evidence template (the operator took it off)
                 id_e = sabloane_e[0]["IdSablon"]
             # The payment template is NEVER taken for the operator (01EF-07): the order of payment exists only when a payment operation is chosen.
-            coduri = _coduri(cursor, (partener or {}).get("IdPartener"), clsf["IdClsf"])
-            if coduri and coduri["ContBancar"]:
-                cont_iban = coduri["ContBancar"]
-            if id_p and not coduri:
+            if id_p and NoteC.motiv_fara_cod(plata_info):
+                avertismente.append({"Cod": "CODURI_DE_ALES", "Grav": "eroare", "Text": NoteC.motiv_fara_cod(plata_info)})
+            elif id_p and not coduri:
                 avertismente.append({"Cod": "CODURI_LIPSA", "Grav": "atentie",
                                      "Text": "Codurile Angajament și Indicator nu sunt configurate pentru furnizorul și clasificația selectate!"})
             if id_p and not cont_iban:
-                avertismente.append({"Cod": "CONT_BANCAR_LIPSA", "Grav": "eroare",
-                                     "Text": "Nu se poate adăuga operația de plată: partenerul selectat nu are niciun cont bancar configurat!"})
+                avertismente.append({"Cod": "CONT_DE_ALES" if plata_info["Conturi"] else "CONT_BANCAR_LIPSA", "Grav": "eroare",
+                                     "Text": NoteC.motiv_fara_cont(plata_info)})
             nume = {}
             for id_sablon, suma_de, eticheta in ((id_e, None, "Evidențiere"), (id_p, total_platit, "Plată")):
                 if not id_sablon:
@@ -239,6 +246,7 @@ def calcul_contari(dc, body, role, conn=None, interne=None, blocheaza=False, far
             "note": note,
             "sabloaneEvidentiere": sabloane_e, "sabloanePlata": sabloane_p, "idSablonE": id_e, "idSablonP": id_p, "mod": mod,
             "coduri": coduri, "contIban": cont_iban,
+            "codurile": plata_info["Codurile"], "conturi": plata_info["Conturi"], "idCont": plata_info["IdCont"],
             "evidenta": evidenta,
             "plata": {"Valoare": _num(total_platit), "ExplicatieOP": explicatie, "FelOP": fel_op, "NumarOP": numar_op, "NumarOPProvizoriu": numar_op is not None,
                       "DataMinima": _iso(data_minima), "Activa": bool(id_p) and total_platit != 0},

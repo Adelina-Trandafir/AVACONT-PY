@@ -87,8 +87,7 @@ def test_no_route_depends_on_the_old_key(app):
 
 @pytest.mark.parametrize("method,path", [
     ("POST", "/api/clasificatii/insert"), ("POST", "/api/clasificatii/clasificatii_complete_upsert"),
-    ("POST", "/api/clasificatii/sync_acc_kbot"), ("POST", "/api/parteneri/syncdb"),
-    ("POST", "/api/parteneri/upsert"),
+    ("POST", "/api/clasificatii/sync_acc_kbot"),
 ])
 def test_access_sync_routes_need_their_own_key(app, method, path, monkeypatch):
     import config
@@ -122,7 +121,7 @@ def test_unset_credentials_refuse_everything(app, monkeypatch):
     monkeypatch.setattr(config, "ACCESS_SYNC_KEY", "", raising=False)
     c = app.test_client()
     assert c.get("/api/admin/users", headers={"X-Admin-Token": ""}).status_code == 401
-    assert c.post("/api/parteneri/upsert", headers={"X-Access-Key": ""}).status_code == 401
+    assert c.post("/api/clasificatii/insert", headers={"X-Access-Key": ""}).status_code == 401
 
 
 @pytest.mark.parametrize("method,path", [

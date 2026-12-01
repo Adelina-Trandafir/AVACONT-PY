@@ -173,18 +173,6 @@ def partener_al_sursei(cursor, id_partener, ss, an):
     return cursor.fetchone()
 
 
-def cont_iban_partener(cursor, id_partener, id_clsf):
-    """(IBAN, codes of the partner for the classification): the bank account of the codes, else Parteneri.ContIBAN."""
-    from .NoteC_contari_ajutatoare import _coduri
-    coduri = _coduri(cursor, id_partener, id_clsf) if id_clsf else None
-    iban = (coduri or {}).get("ContBancar") or ""
-    if not iban:
-        cursor.execute("SELECT ContIBAN FROM Parteneri WHERE IdPartener = %s", (id_partener,))
-        row = cursor.fetchone()
-        iban = (row["ContIBAN"] if row else "") or ""
-    return iban, coduri
-
-
 def motiv_stergere(row, inchidere, azi=None):
     """None when the operation can be deleted, else why not (Romanian, the operator reads it). The rules of the Access buttons «Sterge operatie» / «Sterge Document»
     (ModificareNC1280: STO_Click, STD_Click; mdl_Salvare_NoteContabile: StergeOperatie2020), with the gaps closed: the same checks for a document, plus the

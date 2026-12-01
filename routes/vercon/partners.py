@@ -11,6 +11,8 @@ from contextlib import contextmanager
 from flask import g, request
 
 from routes.inregistrare import anaf
+from utils import furnizori
+from utils import partner_accounts as accounts
 from utils import vercon_suppliers as suppliers
 from utils.database import get_kbot_comun_connection
 
@@ -20,7 +22,10 @@ from .nomenclatoare import NomError, audit
 OPERATION = 'parteneri_anaf'
 _COLUMNS = ('IdPartener', 'IdUnitate', 'CodPartener', 'DenumirePartener', 'CodFiscal',
             'Adresa', 'ContIBAN', 'Banca', 'Tip', 'Ascuns')
-_SELECT = 'SELECT ' + ','.join(_COLUMNS) + ' FROM Parteneri'
+# Slice AV19-01: «ContIBAN» / «Banca» are the partner's proposed account (Parteneri_Conturi).
+_ACCOUNT = {'ContIBAN': 'IBAN', 'Banca': 'Banca'}
+_SELECT = ('SELECT ' + ','.join(accounts.default_account_sql('P', _ACCOUNT[c]) + ' AS ' + c if c in _ACCOUNT else c
+                                for c in _COLUMNS) + ' FROM Parteneri P')
 _VISIBLE = "COALESCE(Ascuns,0)=0 AND TRIM(COALESCE(Tip,''))='1'"
 
 
@@ -77,7 +82,8 @@ def _one(cursor, row_id, version, locked=False):
 
 def _lookup(cf):
     try:
-        found = anaf.lookup(cf, strict_missing=True)
+        found, entry = anaf.lookup(cf, strict_missing=True, with_entry=True)
+        found['_entry'] = entry   # slice AV19-05: the answer as ANAF sent it, for AVACONT_COMUN.Furnizori
     except anaf.AnafNotFound:
         return None
     except anaf.AnafIncomplete:
@@ -162,6 +168,10 @@ def register(bp, guard, scoped, open_db):
                 after.update(DenumirePartener=found['denumire'], Adresa=found['adresa'])
                 cursor.execute('UPDATE Parteneri SET CodFiscal=%s,DenumirePartener=%s,Adresa=%s WHERE IdPartener=%s',
                                (cf, found['denumire'], found['adresa'], row_id))
+            # AV19-05: the partner's supplier is the one ANAF knows for the code (written or refreshed now); none when ANAF does not know it.
+            # The accounts of the row go to the supplier it receives.
+            id_furnizor = furnizori.write_from_answer(cursor, cf, found, found['_entry']) if found is not None else None
+            accounts.attach_supplier(cursor, row_id, id_furnizor)
             who = {**ctx['selection'], 'email': g.portal['email']}
             audit(cursor, who, 'partner.anaf' if found else 'partner.fiscal', 'Parteneri', row_id,
                   before, after, None, request.headers.get('X-Request-Id'))

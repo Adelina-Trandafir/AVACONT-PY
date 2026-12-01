@@ -121,22 +121,11 @@ def _clasificatii(cursor, index):
              "Titlu": r["Titlu"], "ClsfF": r["ClsfF"], "ClsfE": r["ClsfE"], "IdUnitate": r["IdUnitate"]} for r in cursor.fetchall() if (r["ClsfX"], r["SS"]) in index]
 
 
-def _coduri(cursor, id_partener, id_clsf):
-    if id_partener is None or id_clsf is None:
-        return None
-    cursor.execute("SELECT CodAng, CodInd, ContBancar FROM Parteneri_Coduri WHERE IdPartener = %s AND IdClsf = %s", (id_partener, id_clsf))
-    row = cursor.fetchone()
-    if row is None:
-        return None
-    return {"CodAng": row["CodAng"] or "", "CodInd": row["CodInd"] or "", "ContBancar": row["ContBancar"] or ""}
-
-
 def _sugestie(cursor, partener, oferite):
     """(suggested IdClsf or None, [IdClsf of the partner offered]). The partner's classifications first; otherwise the only one of article 20 that has a template."""
     din_partener = []
     if partener is not None:
-        cursor.execute("SELECT IdClsf FROM Parteneri_Coduri WHERE IdPartener = %s", (partener["IdPartener"],))
-        ids = {r["IdClsf"] for r in cursor.fetchall()}
+        ids = NoteC.clasificatii_ale_partenerului(cursor, partener["IdPartener"])
         din_partener = [c["IdClsf"] for c in oferite if c["IdClsf"] in ids]
     if len(din_partener) == 1:
         return din_partener[0], din_partener

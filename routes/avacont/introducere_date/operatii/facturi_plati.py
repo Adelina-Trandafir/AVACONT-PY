@@ -29,6 +29,7 @@ from decimal import Decimal, InvalidOperation
 from flask import g, request
 
 from routes.auth.guard import require_session
+from utils import partner_accounts
 from utils.database import get_kbot_connection
 
 from ... import avacont_bp
@@ -89,10 +90,17 @@ def get_facturi_plati_context():
         # Parteneri.CodClient comes with sql/AVACONT/IntroducereDate/Operatii/AV02_04_parteneri_cod_client.sql; until it is run the code stays empty.
         cursor.execute("SHOW COLUMNS FROM Parteneri LIKE 'CodClient'")
         coloana_cod_client = ", CodClient" if cursor.fetchone() else ""
-        cursor.execute("SELECT IdPartener, CodPartener, DenumirePartener, CodFiscal, ContIBAN" + coloana_cod_client + " FROM Parteneri WHERE COALESCE(Ascuns, 0) = 0 "
+        cursor.execute("SELECT IdPartener, CodPartener, DenumirePartener, CodFiscal, Tip" + coloana_cod_client + " FROM Parteneri WHERE COALESCE(Ascuns, 0) = 0 "
                        "AND IdUnitate IN (" + NoteC.SQL_UNITATI_SURSEI + ") ORDER BY DenumirePartener, IdPartener", (sub["SursaSector"], an))
+        randuri = cursor.fetchall()
+        conturi = partner_accounts.AccountBook(cursor)
+
+        def cont_propus(r):
+            cont = partner_accounts.default_account(conturi.of_partner(r["IdPartener"], r["Tip"], r["CodFiscal"]))
+            return cont["iban"] if cont else ""
+
         parteneri = [{"idpartener": r["IdPartener"], "cod": r["CodPartener"] or "", "denumire": r["DenumirePartener"] or "", "cui": r["CodFiscal"] or "",
-                      "codclient": r.get("CodClient") or "", "iban": r["ContIBAN"] or ""} for r in cursor.fetchall()]
+                      "codclient": r.get("CodClient") or "", "iban": cont_propus(r)} for r in randuri]
         return json_utf8({
             "subunitate": {"idsubunitate": sub["IdSubunitate"], "denumire": sub["Denumire"], "sursasector": sub["SursaSector"]},
             "note": [{"idnota": n["IdNota"], "numarnc": n["NumarNC"], "datanc": _iso(n["DataNc"]), "documente": int(n["Documente"])} for n in note], "urmatoare": urmatoare,
@@ -142,6 +150,8 @@ def get_facturi_plati_deschise():
         an = _intreg(request.args.get("an"), "an")
         id_partener = _intreg(request.args.get("idpartener"), "idpartener")
         id_clsf = _intreg(request.args.get("idclsf"), "idclsf", obligatoriu=False)
+        id_leg_ind = _intreg(request.args.get("idlegind"), "idlegind", obligatoriu=False)   # AV19-01: the code chosen among several
+        id_cont = _intreg(request.args.get("idcont"), "idcont", obligatoriu=False)   # AV19-01: the account chosen
         conn = get_kbot_connection(db_name)
         cursor = conn.cursor(dictionary=True)
         NoteC.subunitate_pentru(cursor, None, sid)
@@ -152,10 +162,14 @@ def get_facturi_plati_deschise():
             motiv = NoteC.motiv_blocare(cursor, o["IdOP"])
             ordine.append({"idop": o["IdOP"], "nrop": o["NrOP"], "dataop": _iso(o["DataOP"]), "valoare": float(o["Valoare"]), "explicatie": o["Explicatie"] or "",
                            "documente": o["Documente"] or "", "blocat": motiv is not None, "motiv": motiv or ""})
-        iban, coduri = NoteC.cont_iban_partener(cursor, id_partener, id_clsf)
+        info = NoteC.cont_si_coduri(cursor, id_partener, id_clsf, id_leg_ind, id_cont)
+        coduri = info["Coduri"]
         return json_utf8({"curent": _facturi_deschise(cursor, sid, an, id_partener), "anterior": _facturi_deschise(cursor, sid, an - 1, id_partener),
-                          "plati": ordine, "numarop": NoteC.numar_op_urmator(cursor, sid), "contiban": iban,
-                          "coduri": {"codang": (coduri or {}).get("CodAng", ""), "codind": (coduri or {}).get("CodInd", "")} if coduri else None}, 200)
+                          "plati": ordine, "numarop": NoteC.numar_op_urmator(cursor, sid), "contiban": info["ContIBAN"], "idcont": info["IdCont"],
+                          "conturi": [{"idcont": a["IdCont"], "iban": a["IBAN"], "banca": a["Banca"]} for a in info["Conturi"]],
+                          "codurile": [{"idlegind": c["IdLegInd"], "codang": c["CodAng"], "codind": c["CodInd"], "iban": c["ContBancar"]}
+                                       for c in info["Codurile"]],
+                          "coduri": {"idlegind": coduri["IdLegInd"], "codang": coduri["CodAng"], "codind": coduri["CodInd"]} if coduri else None}, 200)
     except (OpEroare, NoteC.NoteCEroare, NoteC.PlatiEroare) as err:
         return json_utf8({"error": str(err)}, err.status)
     except Exception as err:
@@ -175,7 +189,9 @@ def _citeste_cerere(corp):
               "numar_nc": _intreg(corp.get("numarnc"), "numarnc", obligatoriu=False) or 0,
               "idnota": _intreg(corp.get("idnota"), "idnota", obligatoriu=False), "nota_noua": corp.get("nota_noua"),
               "protectie": corp.get("protectie") is True, "confirmari_receptie": set(), "noi": [], "existente": {},
-              "confirmari": [str(x) for x in _lista(corp, "confirmari")]}   # SLICE-AV08-07: the warning codes the operator answered «Da» (LUNA_NOUA)
+              "confirmari": [str(x) for x in _lista(corp, "confirmari")],   # SLICE-AV08-07: the warning codes the operator answered «Da» (LUNA_NOUA)
+              "id_leg_ind": _intreg(corp.get("idlegind"), "idlegind", obligatoriu=False),   # AV19-01
+              "id_cont": _intreg(corp.get("idcont"), "idcont", obligatoriu=False)}
     for id_primita in _lista(corp, "confirmari_receptie"):
         cerere["confirmari_receptie"].add(_intreg(id_primita, "idprimita"))
     # numarnc of the request = the note of the PAYMENT (checked when there is one); every typed invoice carries its own note

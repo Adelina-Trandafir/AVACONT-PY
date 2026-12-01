@@ -88,9 +88,11 @@ import json
 import logging
 from datetime import date, datetime
 
+import mysql.connector
 from flask import request, g, current_app
 
 from routes.auth.guard import require_session
+from utils import furnizori, partner_beneficiari, partner_accounts
 from utils.database import get_kbot_connection, COMMON_DB
 
 from . import forexe_bp, partner_links
@@ -579,6 +581,40 @@ def citeste_zile(cursor, cod: str, luna, an) -> list:
 # Constructorii — portul celor cinci `Adauga_Ord*`. VBA scria in tabele temporare; aici
 # construiesc liste in memorie, cu ACELEASI campuri si ACELEASI socoteli.
 # -----------------------------------------------------------------------------------------
+def pune_conturile_beneficiarilor(cursor, parteneri: list) -> None:
+    """Slice AV19-01: each beneficiary gets "conturi" ([{iban, banca}], the accounts of its supplier), which the
+    editor offers in its account list. Nothing is chosen here.
+
+    Slice AV19-05 (H31): and "beneficiari_plata" -- the suppliers that receive the payment instead of the one that issued the invoice
+    (Parteneri_Beneficiari, the garnishment case): [{cod_fiscal, denumire, conturi}]. Empty when the supplier has none. The operator
+    chooses among them in the editor; the payee stays the supplier until then."""
+    gasite = {}
+    for p in parteneri:
+        cui = partner_links.normalize_cui(p.get("cod_fiscal"))
+        if cui not in gasite:
+            id_furnizor = furnizori.id_in_unit(cursor, cui)
+            gasite[cui] = (
+                [{"iban": a["iban"], "banca": a["banca"]} for a in partner_accounts.accounts_of_supplier(cursor, id_furnizor)],
+                _beneficiari_plata(cursor, id_furnizor))
+        p["conturi"], p["beneficiari_plata"] = gasite[cui]
+
+
+def _beneficiari_plata(cursor, id_furnizor) -> list:
+    """The beneficiaries of an emitter with their accounts; [] while the table does not exist yet (sql/AV19_05_02_beneficiari.sql)."""
+    if not id_furnizor:
+        return []
+    try:
+        beneficiari = partner_beneficiari.of_supplier(cursor, id_furnizor)
+    except mysql.connector.Error as e:
+        if getattr(e, "errno", None) == 1146:
+            return []
+        raise
+    return [{"cod_fiscal": b["cod_fiscal"], "denumire": b["denumire"],
+             "conturi": [{"iban": a["iban"], "banca": a["banca"]}
+                         for a in partner_accounts.accounts_of_supplier(cursor, b["id_furnizor"])]}
+            for b in beneficiari]
+
+
 def construieste_graf(randuri: list, dic_banci: dict, dic_part_ind: dict,
                       dic_receptii: dict, dic_plati: dict, dic_expl: dict,
                       cod: str, dt: date, avertismente: list) -> dict:
@@ -939,6 +975,7 @@ def post_ord_genereaza():
 
         graf = construieste_graf(randuri, dic_banci, dic_part_ind, dic_receptii,
                                  dic_plati, dic_expl, cod, dt, avertismente)
+        pune_conturile_beneficiarilor(cursor, graf["parteneri"])
         graf["cod"] = cod
         # Operator, 28.09.2026: the two pictures the guide asks for (p.21-22) are already in
         # the database - K-BOT took them in the FOREXE page when the operator saved the
@@ -1006,15 +1043,24 @@ _SQL_INDICATOR_CLSF = (
 
 
 def _partener_dupa_cui(cursor, id_unitate, cui_normalizat: str):
-    """Randul din Parteneri al furnizorului (aceeasi unitate, acelasi cod fiscal normalizat); cel cu IBAN primul."""
+    """Randul din Parteneri al furnizorului (aceeasi unitate, acelasi cod fiscal normalizat), cu contul propus (felia
+    AV19-01: cel «implicit», altfel singurul; "ContIBAN" gol cand nu e unul de propus) si numarul conturilor."""
     if not cui_normalizat or id_unitate is None:
         return None
     cursor.execute(
-        "SELECT DenumirePartener, CodFiscal, ContIBAN, Banca FROM Parteneri "
+        "SELECT IdPartener, DenumirePartener, CodFiscal FROM Parteneri "
         " WHERE IdUnitate = %s AND COALESCE(Ascuns, 0) = 0 AND " + partner_links.fiscal_sql("CodFiscal") + " = %s "
-        " ORDER BY (COALESCE(ContIBAN, '') <> '') DESC, IdPartener LIMIT 1",
+        " ORDER BY IdPartener LIMIT 1",
         (id_unitate, cui_normalizat))
-    return cursor.fetchone()
+    randuri = cursor.fetchall()
+    if not randuri:
+        return None
+    partener = randuri[0]
+    conturi = partner_accounts.accounts_of_partner(cursor, partener["IdPartener"])
+    propus = partner_accounts.default_account(conturi)
+    partener["ContIBAN"] = propus["iban"] if propus else ""
+    partener["NrConturi"] = len(conturi)
+    return partener
 
 
 @forexe_bp.route("/api/forexe/ord/genereaza-din-receptie", methods=["POST"])
@@ -1105,7 +1151,13 @@ def post_ord_genereaza_din_receptie():
             partener = parteneri_gasiti[cui]
             iban = _txt(partener["ContIBAN"]) if partener else ""
             if partener and iban == "":
-                avertismente.append(f"Partenerul «{_txt(partener['DenumirePartener'])}» nu are cont IBAN în Parteneri.")
+                if partener["NrConturi"]:
+                    mesaj = (f"Partenerul «{_txt(partener['DenumirePartener'])}» are mai multe conturi și niciunul "
+                             "«implicit»: alegeți contul în ordonanțare.")
+                else:
+                    mesaj = f"Partenerul «{_txt(partener['DenumirePartener'])}» nu are cont IBAN în Parteneri."
+                if mesaj not in avertismente:
+                    avertismente.append(mesaj)
             info = info_clsf(f["IdClsf"], cod_indicator)
             data_fact = f["DataFact"].strftime("%d.%m.%Y") if f["DataFact"] else ""
             randuri.append({
@@ -1138,6 +1190,7 @@ def post_ord_genereaza_din_receptie():
                         f"diferența a rămas pe prima linie.")
 
         graf = construieste_graf(randuri, dic_banci, dic_part_ind, dic_receptii, dic_plati, {}, cod, dt, avertismente)
+        pune_conturile_beneficiarilor(cursor, graf["parteneri"])
         # Nothing paid yet: no link to FX_Plati (IdPlataFX stays empty); each line keeps the reception line it covers (IDRP).
         # The payment that comes from the bank statement is attached to these rows later.
         graf["cod"] = cod
@@ -1304,6 +1357,7 @@ def get_ord_draft(idordp):
             "cont_iban": _txt(r["ContIBAN"]),
             "banca": _txt(r["Banca"]),
         } for r in cursor.fetchall()]
+        pune_conturile_beneficiarilor(cursor, parteneri)
 
         cursor.execute(_SQL_DRAFT_TBL, (idordp,))
         linii = [{

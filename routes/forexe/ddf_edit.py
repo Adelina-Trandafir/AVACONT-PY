@@ -1319,9 +1319,7 @@ _SQL_PARTENERI = (
 def get_ddf_parteneri():
     """The header partner combo. Query: `cod` (required, to scope the units).
 
-    `routes/parteneri.py` is NOT reused: it is guarded by X-Api-Key, which by the standing
-    decision routes to the OLD server through `DB_CONFIG`, and it is a codes-to-ids lookup
-    rather than a list.
+    The old `routes/parteneri.py` (removed in AV19-05) was never reused: it was guarded by a legacy key.
     """
     cod = _txt(request.args.get("cod")).strip()
     if not cod:

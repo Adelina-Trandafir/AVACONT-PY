@@ -2,6 +2,8 @@
 import re
 import unicodedata
 
+from utils.partner_accounts import default_account_sql
+
 
 def code(value):
     clean = ''.join(ch for ch in str(value or '') if ch.isalnum()).upper()
@@ -42,15 +44,16 @@ def sql(expression):
 
 
 def relation(active_only=False):
-    """One complete display row per CF, independent of unit and internal partner IDs."""
+    """One complete display row per CF, independent of unit and internal partner IDs. ContIBAN / Banca are the proposed
+    account of the partner (slice AV19-01, Parteneri_Conturi)."""
     fiscal = sql('p.CodFiscal')
+    rows = ('SELECT ' + fiscal + ' AS CodFiscal,p.DenumirePartener,p.Adresa,' + default_account_sql('p', 'IBAN') +
+            ' AS ContIBAN,' + default_account_sql('p', 'Banca') + ' AS Banca,p.Ascuns,p.Tip FROM Parteneri p WHERE ' +
+            fiscal + "<>''" + (' AND COALESCE(p.Ascuns,0)=0' if active_only else ''))
     return ('(SELECT CodFiscal,DenumirePartener,Adresa,ContIBAN,Banca,Ascuns,Tip FROM ('
-            'SELECT ' + fiscal + ' AS CodFiscal,p.DenumirePartener,p.Adresa,p.ContIBAN,p.Banca,p.Ascuns,p.Tip,'
-            'ROW_NUMBER() OVER (PARTITION BY ' + fiscal + ' ORDER BY (COALESCE(p.Ascuns,0)<>0),'
-            "COALESCE(p.DenumirePartener,''),COALESCE(p.Adresa,''),COALESCE(p.ContIBAN,''),"
-            "COALESCE(p.Banca,''),COALESCE(p.Tip,'')) AS CF_ROW FROM Parteneri p WHERE " + fiscal + "<>''"
-            + (' AND COALESCE(p.Ascuns,0)=0' if active_only else '')
-            + ') fiscal_partners WHERE CF_ROW=1)')
+            'SELECT r.*,ROW_NUMBER() OVER (PARTITION BY r.CodFiscal ORDER BY (COALESCE(r.Ascuns,0)<>0),'
+            "COALESCE(r.DenumirePartener,''),COALESCE(r.Adresa,''),COALESCE(r.ContIBAN,''),"
+            "COALESCE(r.Banca,''),COALESCE(r.Tip,'')) AS CF_ROW FROM (" + rows + ') r) fiscal_partners WHERE CF_ROW=1)')
 
 
 def find(cursor, value, active_only=False):

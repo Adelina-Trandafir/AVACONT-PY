@@ -28,7 +28,7 @@ from utils import vercon_efactura as associations
 
 from . import facturi as F
 from . import primite, primite_ke
-from .primite_parteneri import activeaza as activeaza_partener, alege as alege_partener, leaga as leaga_partener, rezolva as rezolva_partener
+from .primite_parteneri import activeaza as activeaza_partener, alege as alege_partener, rezolva as rezolva_partener
 from .tokens import EfEroare
 
 logger = logging.getLogger(__name__)
@@ -188,7 +188,7 @@ def _starea(conn, cursor, id_primita, role):
         cursor.execute("SELECT IdLinie, IdMasina, NuSeTrimite FROM EF_PrimiteVerconLinii WHERE IdTrimitere = %s", (active["IdTrimitere"],))
         proposals = {r["IdLinie"]: (r["IdMasina"], bool(r["NuSeTrimite"])) for r in cursor.fetchall()}
     row, lines = _linii(conn, cursor, id_primita, gestiuni, conturi, proposals)
-    # The partner in force: the one kept for the tax code, or the only one; several and none kept: None and the accountant chooses (`parteneri`).
+    # The partner in force: the only one; several: None and the accountant chooses, every time (`parteneri`).
     partners, partner = rezolva_partener(cursor, row["CuiNormalizat"])
     reason = None
     # VC14-05: a credit note («NC», Semn -1) is sent like any invoice; in Vercon it is tied to a storno receipt (FCS)
@@ -294,7 +294,7 @@ def _incuie_factura(cursor, id_primita):
 
 
 def _alege_partener(state, id_partener):
-    """The partner row the sending is for: the one the accountant named, else the one in force (kept for the tax code, or the only one); none: a choice is required."""
+    """The partner row the sending is for: the one the accountant named, else the only one; several: a choice is required."""
     partner = alege_partener(state["parteneri"], id_partener) if id_partener is not None else state["partener"]
     if partner is None and state["parteneri"]:
         raise EfEroare("Mai mulți parteneri au codul fiscal al furnizorului. Alegeți unul.", "PARTENER_DE_ALES", 409)
@@ -303,7 +303,7 @@ def _alege_partener(state, id_partener):
 
 def trimite(dc, id_primita, role, username, conturi, observatie, id_partener=None):
     """Sends the invoice: ALL its lines, each with the proposed account (or none). Role «Contabil». The partner of the supplier (found by tax code only;
-    `id_partener` is required when several have it and none is kept yet) becomes visible (Ascuns = 0) and is kept for the tax code (EF_FurnizorPartener) in the same transaction."""
+    `id_partener` is required when several have it) becomes visible (Ascuns = 0) in the same transaction."""
     cere_contabil(role)
     note = _text_scurt(observatie, "observatie")
     with F._unit(dc, EV_SQL) as conn:
@@ -319,7 +319,6 @@ def trimite(dc, id_primita, role, username, conturi, observatie, id_partener=Non
             raise EfEroare("Factura este deja trimisă la Vercon.", "NETRIMISIBILA", 409)
         if partner is not None:   # VC20-01: None = a new supplier, added later by the Administrator in VERCON
             activeaza_partener(cursor, partner["IdPartener"])
-            leaga_partener(cursor, state["factura"]["CuiNormalizat"], partner["IdPartener"], username)
         cursor.execute("INSERT INTO EF_PrimiteVercon (IdPrimita, Stare, Observatie, UnTrimis) VALUES (%s, 'TRIMISA', %s, %s)", (id_primita, note, username))
         id_trimitere = cursor.lastrowid
         cursor.executemany("INSERT INTO EF_PrimiteVerconLinii (IdTrimitere, IdLinie, IdMasina, NuSeTrimite) VALUES (%s, %s, %s, %s)",

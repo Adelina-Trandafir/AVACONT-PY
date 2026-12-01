@@ -99,9 +99,13 @@ def salveaza_facturi_plati(cursor, db_name, user, rol, c):
     plata = None
     if cu_plata:
         data_op = c["data_op"]   # checked above
-        iban, coduri = NoteC.cont_iban_partener(cursor, c["id_partener"], c["id_clsf"])
+        # AV19-01: the angajament code and the account; with several of either, the operator's choice
+        info = NoteC.cont_si_coduri(cursor, c["id_partener"], c["id_clsf"], c["id_leg_ind"], c["id_cont"])
+        if NoteC.motiv_fara_cod(info):
+            raise _refuz(NoteC.motiv_fara_cod(info), 409)
+        iban, coduri = info["ContIBAN"], info["Coduri"]
         if not iban:
-            raise _refuz("Nu se poate adăuga operația de plată: partenerul selectat nu are niciun cont bancar configurat!", 409)
+            raise _refuz(NoteC.motiv_fara_cont(info), 409)
         documente = [a["NumarDocument"] for a in alocari]
         sablon_p, linie_p = NoteC.sablonul(cursor, c["id_p"], clsf["Forma"], "plată")
         explicatie = c["explicatie_op"].strip() or " ".join(x for x in ["F " + " ".join(documente) if documente else "", sablon_p["FelOP"] or ""] if x)

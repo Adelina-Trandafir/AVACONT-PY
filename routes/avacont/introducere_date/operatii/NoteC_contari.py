@@ -5,13 +5,13 @@ import logging
 from decimal import Decimal
 
 from routes.efactura import primite, primite_ke
-from routes.efactura.primite_parteneri import activeaza as activeaza_partener, leaga as leaga_partener
+from routes.efactura.primite_parteneri import activeaza as activeaza_partener
 from routes.efactura.tokens import EfEroare
 
 from . import NoteC
 from .NoteC_contari_calcul import calcul_contari
 from .NoteC_tranzactie import TREZORERIE_BIC
-from .NoteC_contari_ajutatoare import (CONTARI_SQL, MAX_FACTURI, MODURI, MIN_EXPLICATIE_OP, MAX_EXPLICATIE_OP, _dec, _num, _GEMENI, text_op, numar_document, _iso, _ids, _opt_int, _marks, _facturi, _salvat, _sabloane, _clasificatii, _coduri, _sugestie, _parti, _linii_sablon, _simbol, _partener_text, _operatie)
+from .NoteC_contari_ajutatoare import (CONTARI_SQL, MAX_FACTURI, MODURI, MIN_EXPLICATIE_OP, MAX_EXPLICATIE_OP, _dec, _num, _GEMENI, text_op, numar_document, _iso, _ids, _opt_int, _marks, _facturi, _salvat, _sabloane, _clasificatii, _sugestie, _parti, _linii_sablon, _simbol, _partener_text, _operatie)
 
 logger = logging.getLogger(__name__)
 
@@ -139,8 +139,7 @@ def _salveaza(dc, body, role, user):
             # the note the operator chose: an existing one takes the new documents, a number not used yet makes a new note with that number, none = the next number
             id_nota, numar_nota = NoteC.rezolva_nota(cursor, sid, an_nota, user, numar_cerut, _opt_int(body, "idNota"), body.get("notaNoua"))
             partener = interne["partener"]
-            activeaza_partener(cursor, partener["IdPartener"])   # the partner the booking is made for enters the flow (not hidden) and is kept for the tax code, in this transaction
-            leaga_partener(cursor, interne["facturi"][0]["CuiNormalizat"], partener["IdPartener"], user)
+            activeaza_partener(cursor, partener["IdPartener"])   # the partner the booking is made for enters the flow (not hidden), in this transaction
             if randuri:
                 sablon, linie = NoteC.sablonul(cursor, id_e, clsf["Forma"], "evidențiere")
                 for f, ramas in randuri:

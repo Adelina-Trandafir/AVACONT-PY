@@ -130,8 +130,11 @@ def build_plan(conn, privilege_conn, username):
                 ops = _operations(conn, username, db, section)
                 for table, rights in _module_permissions(tables, prefix, ops, write_map).items():
                     permissions.setdefault(table, set()).update(rights)
-                if section == 'VR' and 'read' in ops and 'Parteneri' in tables:
-                    permissions.setdefault('Parteneri', set()).update(READ)
+                if section == 'VR' and 'read' in ops:
+                    # AV19-01: the partner's account is read from Parteneri_Conturi.
+                    for table in ('Parteneri', 'Parteneri_Conturi'):
+                        if table in tables:
+                            permissions.setdefault(table, set()).update(READ)
         for table, rights in sorted(permissions.items()):
             grants.append((db, table, tuple(sorted(rights))))
     return grants
