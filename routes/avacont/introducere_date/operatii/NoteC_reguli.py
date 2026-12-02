@@ -191,6 +191,8 @@ def motiv_stergere(row, inchidere, azi=None):
         return "Operația are o ordonanțare generată. Ștergeți întâi ordonanțarea."
     if row["PlatiPeEvidenta"]:
         return "Operația selectată este plătită! NU SE POATE ȘTERGE!"
+    if int(row.get("NrOrdine") or 0) > 1:   # AV20-04: a scholarship payment carries many orders; they go away together, from the scholarship page
+        return "Plata are %d ordine de plată (burse) și nu se șterge de aici." % int(row["NrOrdine"])
     if row["IdOP"] is not None:
         if row["IdOPME"] is not None:
             return "Ordinul de plată %s este adăugat într-un OPME." % row["NrOP"]

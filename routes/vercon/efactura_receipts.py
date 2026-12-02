@@ -1,4 +1,4 @@
-"""Read-only NIR/eFactura metadata, edit guard and scoped access to the original invoice PDF."""
+"""NIR/eFactura links, edit guard and scoped access to the original invoice PDF."""
 from io import BytesIO
 
 from flask import send_file
@@ -58,6 +58,21 @@ def annotate(cursor, ctx, documents):
 def require_editable(cursor, ctx, nir_id):
     if linked(cursor, ctx, [nir_id]).get(nir_id):
         raise NomError('EF_NIR_LOCKED', LOCK_MESSAGE, 409)
+
+
+def advance_allocation_versions(p_cursor, p_scope, p_nir_id, p_version):
+    """Preserve valid allocations before renumbering the locked NIR in the same transaction."""
+    if not shared.ready(p_cursor):
+        return
+    allocation_ids = [row['ID'] for row in shared.allocations(p_cursor, receipt_scope=p_scope, p_nir_id=p_nir_id)
+                      if row['VALID']]
+    if not allocation_ids:
+        return
+    marks = ','.join(['%s'] * len(allocation_ids))
+    p_cursor.execute('UPDATE EF_VERCON_ALOCARI SET NIR_VERSION=%s WHERE NIR_VERSION=%s AND ID IN (' + marks + ')',
+                     (p_version + 1, p_version, *allocation_ids))
+    if p_cursor.rowcount != len(allocation_ids):
+        raise NomError('CONFLICT', 'Asocierile cu e-Factura s-au modificat. Reîncărcați documentul.', 409)
 
 
 def register(bp, guard, scoped, session, build, need):

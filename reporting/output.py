@@ -267,6 +267,10 @@ def pdf(model, *, underline_links=True, product_row_links=False):
             ends.append(element.get('y', 0) + max(element.get('h', 12), height))
         return max(ends or [12])
     header_height, footer_height = band_height('header'), band_height('footer')
+    header_form = identity.get('header_form')
+    if header_form is not None:
+        header_form = render(header_form, width)
+        _, header_height = header_form.wrap(width, page[1])
     class NumberedCanvas(Canvas):
         def __init__(self, *args, **kwargs):
             super().__init__(*args, **kwargs)
@@ -279,6 +283,8 @@ def pdf(model, *, underline_links=True, product_row_links=False):
             for state in self.states:
                 self.__dict__.update(state)
                 current = {**values, 'PAGINA': self._pageNumber, 'PAGINI': count}
+                if header_form is not None:
+                    header_form.drawOn(self, margin, page[1] - margin - header_height)
                 for e in elements:
                     if e['band'] not in ('header', 'footer'):
                         continue
@@ -460,7 +466,11 @@ def xlsx(model, column_widths=None):
                         full_rows.append((row_index, 'right' if element.get('align') == 'r' else 'left'))
                     row_index += 1
         row_index += 1
-    page_band('header')
+    header_form = identity.get('header_form')
+    if header_form is None:
+        page_band('header')
+    else:
+        row_index += len(header_form['heights']) + header_form.get('space_after', 1)
     header_end = row_index - 1
     if identity.get('letterhead'):
         sheet.print_title_rows = f'1:{header_end}'
@@ -475,6 +485,18 @@ def xlsx(model, column_widths=None):
     for dimension in sheet.column_dimensions.values():
         index = column_index_from_string(dimension.index)
         dimension.width = widths.final(index, dimension.width)
+    if header_form is not None:
+        from . import form_grid
+        # Span the printed header over the existing worksheet columns.
+        column_count = max(2, sheet.max_column)
+        observed = [sheet.column_dimensions[get_column_letter(index)].width for index in range(1, column_count + 1)]
+        target = sum(observed) * header_form['widths'][0] / sum(header_form['widths'])
+        split = min(range(1, column_count), key=lambda p_index: abs(sum(observed[:p_index]) - target))
+        cells = [{**cell, 'column': split if cell['column'] else 0,
+                  'colspan': column_count - split if cell['column'] else split} for cell in header_form['cells']]
+        header_grid = {**header_form, 'cells': cells}
+        form_grid.xlsx(sheet, header_grid, 1, write, widths, p_observe_widths=False)
+        form_headers.append((header_grid, 1))
     if form_headers:
         from . import form_grid
         for block, first_row in form_headers:

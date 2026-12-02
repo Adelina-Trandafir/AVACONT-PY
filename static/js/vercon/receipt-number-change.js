@@ -23,14 +23,12 @@ export function changeReceiptNumber({ doc, post, propose, key, isCurrent }) {
     const error = document.createElement('p'); error.className = 'confirm-box__error'; error.setAttribute('role', 'alert'); error.hidden = true;
     const footer = document.createElement('footer');
     const no = document.createElement('button'); no.type = 'button'; no.textContent = 'Renunță';
-    const yes = document.createElement('button'); yes.type = 'button'; yes.textContent = 'Salvează'; yes.disabled = true;
+    const yes = document.createElement('button'); yes.type = 'button'; yes.textContent = 'Salvează';
     let busy = false, finished = false;
     let attempt = null;
-    const old = String(numberText(doc));
-    const changed = () => input.value.trim() !== '' && input.value.trim().replace('.', ',') !== old;
     const setBusy = value => {
       busy = value; input.disabled = value; proposeButton.disabled = value;
-      no.disabled = value; yes.disabled = value || !changed();
+      no.disabled = value; yes.disabled = value;
     };
     const finish = answer => { if (finished) return; finished = true; dialog.close(); dialog.remove(); resolve(answer); };
     const suggest = async () => {
@@ -48,13 +46,13 @@ export function changeReceiptNumber({ doc, post, propose, key, isCurrent }) {
       setBusy(false); input.focus(); input.select();
     };
     const submit = async () => {
-      if (busy || !changed()) return;
+      if (busy) return;
       if (!isCurrent()) { finish(null); return; }
       setBusy(true); error.hidden = true;
       // A retry of the same value keeps its idempotency key after a lost response.
       const value = input.value.trim();
       if (attempt?.value !== value) attempt = { value, key: key() };
-      try { finish((await post(input.value.trim(), doc.version, attempt.key)).document); return; }
+      try { finish((await post(value, doc.version, attempt.key)).document); return; }
       catch (failure) {
         if (!isCurrent()) { finish(null); return; }
         error.textContent = failure?.message || 'Numărul nu a putut fi salvat.'; error.hidden = false;
@@ -64,7 +62,7 @@ export function changeReceiptNumber({ doc, post, propose, key, isCurrent }) {
     no.addEventListener('click', () => { if (!busy) finish(null); });
     yes.addEventListener('click', submit);
     proposeButton.addEventListener('click', suggest);
-    input.addEventListener('input', () => { error.hidden = true; yes.disabled = !changed(); });
+    input.addEventListener('input', () => { error.hidden = true; });
     input.addEventListener('keydown', event => { if (event.key === 'Enter') { event.preventDefault(); submit(); } });
     dialog.addEventListener('cancel', event => { event.preventDefault(); if (!busy) finish(null); });
     dialog.addEventListener('mousedown', event => { if (event.target === dialog && !busy) finish(null); });

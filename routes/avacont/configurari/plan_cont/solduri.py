@@ -35,7 +35,7 @@ _CAMPURI = (("sold_debitor", "Soldul inițial debitor"), ("sold_creditor", "Sold
 
 
 def _suma(corp: dict, cheie: str, nume: str):
-    """(Decimal, error): one amount of the body, two places, never negative."""
+    """(Decimal, error): one amount of the body, two places; a negative amount is valid (slice AV19-07)."""
     brut = corp.get(cheie)
     if brut is None or str(brut).strip() == "":
         return Decimal("0.00"), None
@@ -43,8 +43,6 @@ def _suma(corp: dict, cheie: str, nume: str):
         val = Decimal(str(brut).strip().replace(",", ".")).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
     except (InvalidOperation, ValueError):
         return None, f"{nume} nu este un număr."
-    if val < 0:
-        return None, f"{nume} nu poate fi negativ."
     if val > _MAX:
         return None, f"{nume} este prea mare."
     return val, None

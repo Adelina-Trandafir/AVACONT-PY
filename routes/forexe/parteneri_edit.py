@@ -60,6 +60,10 @@ MAPPING (MariaDB_Schema/AVACONT_SURSA.sql)
     section A / B row or of an ORD table row (they hold the normalized CodFiscal), or its CodFiscal is on a DDF
     header. The old test by IdPartener stays as well, for the databases the one-time query 0122_01 has not reached.
 
+SLICE AV20-01 -- THE PERSON. A partner of any Tip whose fiscal code is a valid CNP points at its person (Parteneri.IdOm, Persoane,
+  utils/persoane.py); the save writes the person's name and address and hands the row's own accounts to the person, shared by every
+  code of that CNP. The answer is unchanged.
+
 SLICE AV19-05 -- THE SUPPLIER. A partner of Tip 1 with a valid fiscal code has a supplier (Parteneri.IdFurnizor, AVACONT_COMUN.Furnizori, utils/furnizori.py);
   the accounts, the angajament codes and the beneficiaries (utils/partner_beneficiari.py) belong to the supplier, shared by every unit.
   A new code is looked up in Furnizori, else asked at ANAF and written; a code ANAF does not return as a firm keeps the partner row only
@@ -81,7 +85,7 @@ from flask import g, current_app, request
 
 from routes.auth.guard import require_session
 from routes.inregistrare import anaf
-from utils import furnizori, partner_beneficiari
+from utils import furnizori, partner_beneficiari, persoane
 from utils import partner_accounts as accounts
 from utils.database import get_kbot_connection, get_kbot_comun_connection
 
@@ -376,8 +380,8 @@ def _bind_same_code(cursor, id_furnizor: int, cod_fiscal, unit_cf: str, except_i
 
 
 def _save_partner_row(cursor, partner: dict, unit_cf: str):
-    """Writes the Parteneri row and its supplier; the accounts of the row go to the supplier it receives.
-    Returns (IdPartener, owner of the accounts, IdFurnizor | None, status of the supplier)."""
+    """Writes the Parteneri row and its supplier, or its person (slice AV20-01); the accounts of the row go to the supplier or the
+    person it receives. Returns (IdPartener, owner of the accounts, IdFurnizor | None, status of the supplier)."""
     cod = _field(partner, "cod_partener", "Cod partener")
     if cod is None:
         raise _Refused("Codul partenerului este obligatoriu.")
@@ -426,7 +430,9 @@ def _save_partner_row(cursor, partner: dict, unit_cf: str):
         # An internal partner's code links nothing: its name never spreads to other rows.
         if stored is not None:
             propagate_to_same_cf(cursor, id_partener, cod_fiscal, denumire, adresa)
-    return id_partener, accounts.owner_of_row(id_partener, id_furnizor), id_furnizor, status
+    # Slice AV20-01: a code that is a valid CNP points at its person (any Tip); the row's own accounts go to the person.
+    id_om = None if id_furnizor else persoane.link_partner(cursor, id_partener, cod_fiscal, denumire, adresa)
+    return id_partener, accounts.owner_of_row(id_partener, id_furnizor, id_om), id_furnizor, status
 
 
 def _save(cursor, body: dict, unit_cf: str, bic: dict) -> dict:

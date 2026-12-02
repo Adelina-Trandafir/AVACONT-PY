@@ -1,12 +1,13 @@
 // VC08-01: balances and warehouse statements from the same server stock engine.
-import { el, scope, field, grid, column, paintTree, preview, showMessage, CheckBox } from './ui.js';
+import { el, scope, field, grid, column, paintTree, refreshTree, markSelected, preview, showMessage, CheckBox } from './ui.js';
 import { decimalText as numberText } from './decimal-text.js';
 
 const months = ['Ianuarie', 'Februarie', 'Martie', 'Aprilie', 'Mai', 'Iunie', 'Iulie', 'August', 'Septembrie', 'Octombrie', 'Noiembrie', 'Decembrie'];
 const titles = { nir: 'Intrare', bc: 'Consum / Predare', br: 'Retur', storno: 'Storno', bp: 'Predare', bt_in: 'Transfer primit', bt_out: 'Transfer predat', bs: 'Casare' };
 
 export function mountStock(host, { api, sel, signal, openForm, canOpen }) {
-  const owner = scope(), trees = scope(); owner.own(() => trees.clear());
+  const owner = scope();
+  let periodTree, categoryTree;
   const lifetime = new AbortController(); owner.own(() => lifetime.abort());
   const stop = () => lifetime.abort(); signal?.addEventListener('abort', stop, { once: true });
   owner.own(() => signal?.removeEventListener('abort', stop));
@@ -110,16 +111,20 @@ export function mountStock(host, { api, sel, signal, openForm, canOpen }) {
     detail.append(dl);
   }
   function paintTrees() {
-    trees.clear();
-    paintTree(period, [{ id: `year:${year}`, label: `Anul ${year}`, children: months.map((label, index) => ({
+    const selectedMonth = Number(state.start.slice(5, 7)) - 1;
+    if (periodTree) markSelected(periodTree, selectedMonth);
+    else periodTree = paintTree(period, [{ id: `year:${year}`, label: `Anul ${year}`, children: months.map((label, index) => ({
       id: `doc:${index}`, label, sortType: 'date', sortValue: `${year}-${String(index + 1).padStart(2, '0')}-01`, sortDirection: 'asc',
     })) }],
-      { title: 'Perioada', selected: Number(state.start.slice(5, 7)) - 1, onSelect: (value) => {
-        const index = Number(value); state.start = `${year}-${String(index + 1).padStart(2, '0')}-01`; state.end = endOfMonth(year, index);
+      { title: 'Perioada', selected: selectedMonth, onSelect: (p_value) => {
+        const index = Number(p_value); state.start = `${year}-${String(index + 1).padStart(2, '0')}-01`; state.end = endOfMonth(year, index);
         begin.input._picker.setValue(new Date(year, index, 1), false); end.input._picker.setValue(new Date(year, index + 1, 0), false); void load();
-      } }, trees);
-    paintTree(categories, [{ id: 'doc:all', label: 'Toate categoriile' }, ...(state.data?.categories || []).map((item) => ({ id: `doc:${item.id ?? 'none'}`, label: item.label }))],
-      { title: 'Categorii / Conturi', selected: state.category ?? 'all', onSelect: (id) => { state.category = id === 'all' ? null : id; void load(); } }, trees);
+      } }, owner);
+    const categoryNodes = [{ id: 'doc:all', label: 'Toate categoriile' }, ...(state.data?.categories || []).map((p_item) => ({ id: `doc:${p_item.id ?? 'none'}`, label: p_item.label }))];
+    const selectedCategory = state.category ?? 'all';
+    if (categoryTree) refreshTree(categoryTree, categoryNodes, selectedCategory);
+    else categoryTree = paintTree(categories, categoryNodes,
+      { title: 'Categorii / Conturi', selected: selectedCategory, onSelect: (p_id) => { state.category = p_id === 'all' ? null : p_id; void load(); } }, owner);
   }
   async function load() {
     if (!await owner.commit() || lifetime.signal.aborted) return;

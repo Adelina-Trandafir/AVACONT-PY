@@ -118,7 +118,9 @@ def document_suppliers(source, node_id, recursive=False, *, family=None):
     return {'nodes': nodes, 'documents': list(documents.values())}
 
 
-def selection_branch(source, spec, node_id, *, recursive=False, documents=False, receivers=False):
+def selection_branch(source, spec, node_id, *, recursive=False, documents=False, receivers=False, p_online=False):
+    if p_online and node_id == 'root' and spec.get('selection_mode') == 'liste_la_radacina':
+        return {'spec': spec, **selection_branch(source, spec, 'selection:document')}
     if spec.get('mf_selection'):
         return report_mf_selection.read(source, spec, node_id, recursive=recursive)
     if spec.get('outgoing_selection'):
@@ -175,7 +177,7 @@ def selection_branch(source, spec, node_id, *, recursive=False, documents=False,
             day = stock.day_of(row['date'])
             if day is not None and source.params['start'] <= day <= source.params['end']:
                 items[row['IdLista']] = f"{row['NumarLA']} / {row['date']}"
-                ordering[f"document:{row['IdLista']}"] = document_order(row['date'], row['NumarLA'], row['IdLista'])
+                ordering[f"document:{row['IdLista']}"] = document_order(row['date'], row['NumarLA'])
     else:
         query = 'oi_documents' if account_filter(spec) else 'consumption' if spec.get('family') in ('bc', 'br') or spec['kind'].startswith('consumption') else 'receipts'
         for row in source.rows(query):

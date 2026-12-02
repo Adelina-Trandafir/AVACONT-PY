@@ -1,165 +1,186 @@
-"""VC08-03: explicit disposition of the 61 Access exports (N06 exclusions).
+"""SLICE-VC26-01. The report registry and online navigation in AVACONT_COMUN."""
+import re
+from collections import defaultdict
 
-Aliases are case insensitive, as in Access. Subreports are also available as
-independent sections with the parent's explicit document/variant selection.
-"""
 from .nomenclatoare import NomError
-from .report_mf import MODES as MF_SELECTION_MODES
+from .report_mf import SELECTION_MODES
 
-ALL = ('MATERIALE', 'ALIMENTE', 'OI', 'MF')
-G = ('MATERIALE', 'ALIMENTE')
-CATALOG = {}
-
-# The OI branch follows the Access reference; Magazie remains a separate root.
-# Reuse the MF selection protocol and its coupled account/holder/document/product
-# identities, rather than the old independent use-account and holder filters.
-OI_REPORTS = {
-    'OI_Bon_BS': ('BONURI', 'Bonuri casare', 'bons'),
-    'OI_Bon_BP': ('BONURI', 'Bonuri predare', 'bons'),
-    'OI_Bon_BT': ('BONURI', 'Bonuri transfer', 'bons'),
-    'OI_Fisa_Evidenta_Produse': ('PRODUSE', 'Situație produse', 'balance'),
-    'OI_Fisa_Evidenta_Produse_STOC': ('PRODUSE', 'Stoc final produse', 'balance'),
-    'OI_Balanta': ('PRODUSE', 'Balanță obiecte inventar', 'balance'),
-    'OI_LISTA_INVENTAR_TOTAL': ('PRODUSE', 'Lista inventar', 'balance'),
-    'OI_Fisa_Evidenta_Primitori': ('PRIMITORI', 'Situație primitor', 'inventory'),
-    'OI_Fisa_Evidenta_Primitori_STOC': ('PRIMITORI', 'Stoc final primitor', 'inventory'),
-    'OI_LISTA_INVENTAR': ('PRIMITORI', 'Lista inventar', 'inventory'),
-    'OI_Fisa_Evidenta': ('PRIMITORI', 'Fișă de evidență / spații O.I.', 'inventory'),
+NODE_TABLE = 'AVACONT_COMUN.VC_SFP'
+OPTION_TABLE = 'AVACONT_COMUN.VC_SFP_OPTIUNI'
+GESTIUNI = ('MATERIALE', 'ALIMENTE', 'OI', 'MF')
+FILTERS = ('category', 'variant', 'supplier', 'receiver', 'document')
+KINDS = ('accounts', 'balance', 'consumption', 'consumption_sheet', 'custody_statement',
+         'depreciation', 'documents', 'document_summary', 'final', 'final_total', 'food',
+         'inventory', 'inventory_total', 'product', 'purchases', 'receipts_summary', 'statement', 'suppliers')
+FAMILIES = ('nir', 'storno', 'bc', 'br', 'bp', 'bt', 'bs', 'lista')
+FIELDS = {
+    'TIP_RAPORT': ('kind', 'TEXT', KINDS),
+    'FAMILIE': ('family', 'TEXT', FAMILIES),
+    'GRUP_RAPORT': ('group', 'TEXT', ()),
+    'GRUP_ARBORE': ('tree_group', 'TEXT', ()),
+    'REGISTRU': ('ledger', 'TEXT', ('custody',)),
+    'FAMILIE_INTRARI': ('incoming_family', 'TEXT', FAMILIES),
+    'GRUPARE': ('grouping', 'LISTA', ()),
+    'FILTRE': ('filters', 'LISTA', FILTERS),
+    'MOD_SELECTIE': ('selection_mode', 'TEXT', ('liste_la_radacina',)),
+    'MOD_SELECTIE_OI_MF': ('mf_selection', 'TEXT', SELECTION_MODES),
+    'SELECTIE_INTRARI': ('incoming_selection', 'DA_NU', ()),
+    'SELECTIE_IESIRI': ('outgoing_selection', 'DA_NU', ()),
+    'INCLUDE_STORNO': ('include_storno', 'DA_NU', ()),
+    'INCLUDE_RETURURI': ('include_returns', 'DA_NU', ()),
+    'CENTRALIZAT': ('summary', 'DA_NU', ()),
+    'DOCUMENT_OBLIGATORIU': ('document_required', 'DA_NU', ()),
+    'VARIANTA_OBLIGATORIE': ('variant_required', 'DA_NU', ()),
+    'FURNIZOR_OBLIGATORIU': ('supplier_required', 'DA_NU', ()),
+    'OPTIUNE_DOCUMENTE': ('document_options', 'DA_NU', ()),
+    'OPTIUNE_PRIMITORI': ('receiver_options', 'DA_NU', ()),
+    'FILTRE_IESIRI': ('outgoing_filters', 'DA_NU', ()),
 }
+EXTRA = {
+    'GESTIUNI': ('LISTA', GESTIUNI),
+    'ETICHETA_RAPORT': ('TEXT', ()),
+    'INCLUS_IN_CATALOG': ('DA_NU', ()),
+    'ORDINE_CATALOG': ('NUMAR', ()),
+}
+OPTION_FORMATS = {**{key: (field[1], field[2]) for key, field in FIELDS.items()}, **EXTRA}
+VALUE_TYPES = ('TEXT', 'DA_NU', 'LISTA', 'NUMAR')
+CODE = re.compile(r'[A-Z0-9_]{1,80}\Z')
+REPORT_CODE = re.compile(r'[A-Za-z0-9_-][A-Za-z0-9_ -]{0,79}\Z')
 
 
-def add(names, kind, types=ALL, group='Magazie', **options):
-    for name in names.split('|'):
-        CATALOG[name.casefold()] = {'id': name, 'label': name.replace('_', ' '),
-                                   'kind': kind, 'types': types, 'group': group, **options}
+def bad_config(p_message):
+    return NomError('REPORT_CATALOG_CONFIG', p_message, 422)
 
 
-add('Balanta_produse', 'balance')
-add('Centralizator_Conturi', 'accounts', group='Centralizatoare')
-add('Fisa_Produsului', 'product')
-add('Stoc_Final', 'final')
-add('LISTA_INVENTAR', 'inventory')
-add('Fisa_Magazie|FM1-u|FM2', 'statement')
-add('Fisa_Magazie_BF', 'statement')
-add('OI_Balanta', 'balance', ('OI',), 'Obiecte de inventar', ledger='custody')
-add('MF_Balanta|MF_Balanta_Subinv', 'balance', ('MF',), 'Mijloace fixe', ledger='custody')
-add('OI_LISTA_INVENTAR|MF_LISTA_INVENTAR', 'inventory', ('OI', 'MF'),
-    'Inventar deținători', ledger='custody')
-# The exported names constrain the two inventory variants separately.
-CATALOG['oi_lista_inventar']['types'] = ('OI',)
-CATALOG['mf_lista_inventar']['types'] = ('MF',)
-add('OI_LISTA_INVENTAR_TOTAL', 'inventory_total', ('OI',), 'Obiecte de inventar', ledger='custody')
-add('OI_Fisa_Evidenta_Primitori_STOC', 'final', ('OI',), 'Obiecte de inventar', ledger='custody')
-add('OI_Fisa_Evidenta_Produse_STOC', 'final_total', ('OI',), 'Obiecte de inventar', ledger='custody')
-add('OI_Fisa_Evidenta|OI_Fisa_Evidenta_Primitori|OI_Fisa_Evidenta_Produse',
-    'custody_statement', ('OI',), 'Obiecte de inventar', ledger='custody')
-add('Amortizare', 'depreciation', ('MF',), 'Mijloace fixe')
-add('Centralizator_Amortizari', 'depreciation', ('MF',), 'Mijloace fixe', summary=True)
-add('NIR|NIR_SFP', 'documents', family='nir', group='Recepții')
-CATALOG['nir_sfp']['types'] = G
-CATALOG['nir']['include_storno'] = True
-add('NIR_Storno', 'documents', family='storno', group='Recepții', document_required=True)
-add('Bon_Consum', 'documents', G, 'Consumuri', family='bc', outgoing_selection=True, include_returns=True, document_options=True)
-add('BUConsum|BUConsum_F|BUConsum_F1', 'documents', G, 'Consumuri', family='bc', document_required=True)
-add('BonRetur', 'documents', G, 'Consumuri', family='br', document_required=True)
-for prefix, types in (('OI', ('OI',)), ('MF', ('MF',))):
-    for suffix, family in (('BP', 'bp'), ('BT', 'bt'), ('BS', 'bs')):
-        add(f'{prefix}_Bon_{suffix}', 'documents', types, 'Bonuri OI / MF', family=family)
-for name, family in (('OI_Predare', 'bp'), ('OI_Transfer', 'bt'), ('OI_Casare', 'bs')):
-    add(name, 'documents', ('OI', 'MF'), 'Bonuri OI / MF', family=family, document_required=True)
-for suffix, family in (('BP', 'bp'), ('BT', 'bt'), ('BS', 'bs')):
-    add(f'Centralizator_OI_Bon_{suffix}', 'document_summary', ('OI',), 'Centralizatoare OI', family=family)
-add('Centralizator_BC', 'document_summary', G, 'Centralizatoare', family='bc', outgoing_selection=True, receiver_options=True)
-add('Consumuri_Produs', 'consumption', G, 'Centralizatoare', grouping=('name', 'variant', 'receiver'))
-add('Consumuri_Unitati', 'consumption', G, 'Centralizatoare', grouping=('receiver', 'name', 'variant'))
-add('Fisa_Evidenta', 'consumption_sheet', G, 'Centralizatoare')
-add('Centralizator_Conturi_Furnizori', 'receipts_summary', group='Centralizatoare', grouping=('account', 'supplier'))
-add('Centralizator_Furnizori', 'receipts_summary', G, 'Centralizatoare', grouping=('supplier', 'account'))
-add('nou_Furnizori', 'suppliers', group='Recepții')
-add('Nota_Comanda', 'purchases', ALL, 'Achiziții', grouping=('supplier', 'name', 'um'),
-    document_options=True, incoming_family='nir')
-add('Referat_periodic_Intrari', 'purchases', G, 'Achiziții', grouping=('supplier', 'name', 'um'), document_options=True)
-add('Referat_periodic_produs', 'purchases', group='Achiziții', grouping=('name', 'um'), document_options=True)
-add('Plan_Achizitii|Situatie_Intrari', 'purchases', ('MATERIALE', 'ALIMENTE', 'OI'), 'Achiziții', grouping=('name', 'um', 'cpv'), document_options=True)
-add('ListaAlimente2015|BC subreport 2013|MicDejun subreport|Dejun subreport|Cina subreport',
-    'food', ('ALIMENTE',), 'Alimente', family='lista', document_required=True)
-EXCLUDED = ('Balanta_produse_AFB', 'Balanta_Produse_BF', 'Balanta_produse_furnizor')
-
-for name, label in {
-    'Nota_Comanda': 'Notă de comandă',
-    'Referat_periodic_produs': 'Referat Periodic',
-    'Referat_periodic_Intrari': 'Referat Periodic',
-    'Centralizator_Furnizori': 'Situație Furnizori',
-    'nou_Furnizori': 'Centralizator Furnizori',
-    'Bon_Consum': 'BONURI',
-    'Centralizator_BC': 'CENTRALIZATOR',
-    'OI_Balanta': 'Balanță obiecte de inventar',
-    'Centralizator_Amortizari': 'Centralizator amortizări',
-    'MF_Balanta': 'Balanta',
-    'MF_LISTA_INVENTAR': 'Lista Inventar',
-    'MF_Bon_BP': 'Bon Predare',
-    'MF_Bon_BT': 'Bon Transfer',
-    'MF_Bon_BS': 'Bon Casare',
-    'OI_LISTA_INVENTAR': 'Listă de inventariere pe deținător',
-    'OI_LISTA_INVENTAR_TOTAL': 'Listă de inventariere — total produse',
-    'OI_Fisa_Evidenta_Primitori_STOC': 'Stoc final pe deținător',
-    'OI_Fisa_Evidenta_Produse_STOC': 'Stoc final pe produs',
-    'OI_Fisa_Evidenta': 'Fișă de evidență în folosință',
-    'OI_Fisa_Evidenta_Primitori': 'Situație pe deținător',
-    'OI_Fisa_Evidenta_Produse': 'Situație pe produs',
-    'OI_Bon_BP': 'Bonuri de predare', 'OI_Bon_BT': 'Bonuri de transfer', 'OI_Bon_BS': 'Bonuri de casare',
-    'Centralizator_OI_Bon_BP': 'Centralizator predări',
-    'Centralizator_OI_Bon_BT': 'Centralizator transferuri',
-    'Centralizator_OI_Bon_BS': 'Centralizator casări',
-}.items():
-    CATALOG[name.casefold()]['label'] = label
-
-for name in ('NIR', 'NIR_SFP', 'NIR_Storno', 'Centralizator_Conturi_Furnizori',
-             'Centralizator_Furnizori', 'nou_Furnizori', 'Nota_Comanda', 'Referat_periodic_Intrari'):
-    CATALOG[name.casefold()]['incoming_selection'] = True
+def read(p_cursor, *, p_lock=False):
+    """Use one snapshot for the tree and its options. The editor also locks both tables."""
+    try:
+        p_cursor.execute(f'''
+            SELECT n.COD_NOD AS code, n.COD_PARINTE AS parent, n.DENUMIRE AS label,
+                   n.ORDINE AS sort_order, n.ARE_COPII AS has_children, n.COD_RAPORT AS report,
+                   n.VIZIBIL AS visible, o.CHEIE_OPTIUNE AS option_key,
+                   o.TIP_VALOARE AS option_type, o.VALOARE AS option_value
+            FROM {NODE_TABLE} AS n
+            LEFT JOIN {OPTION_TABLE} AS o ON o.COD_NOD=n.COD_NOD
+            ORDER BY n.COD_NOD, o.CHEIE_OPTIUNE''' + (' FOR UPDATE' if p_lock else ''))
+        rows = p_cursor.fetchall()
+    except Exception as error:
+        if getattr(error, 'errno', None) != 1146:
+            raise
+        raise NomError('REPORT_CATALOG_MISSING',
+                       'Catalogul de rapoarte lipsește. Executați scriptul SQL VC26_01.', 503) from None
+    if not rows:
+        raise NomError('REPORT_CATALOG_EMPTY', 'Catalogul de rapoarte este gol. Încărcați datele inițiale VC26_01.', 503)
+    nodes = {}
+    for row in rows:
+        code = row['code']
+        if code not in nodes:
+            nodes[code] = {
+                'code': code, 'parent': row['parent'], 'label': row['label'], 'order': row['sort_order'],
+                'has_children': bool(row['has_children']), 'report': row['report'], 'visible': bool(row['visible']),
+                'options': [],
+            }
+        if row['option_key'] is not None:
+            nodes[code]['options'].append({'key': row['option_key'], 'type': row['option_type'], 'value': row['option_value']})
+    return nodes
 
 
-def spec_of(name, gest_type):
-    spec = CATALOG.get(str(name).casefold())
-    if not spec:
-        raise NomError('REPORT_UNKNOWN', 'Raportul nu există sau este exclus din portare.', 404)
-    if gest_type not in spec['types']:
+def option_value(p_option):
+    key, kind, value = p_option['key'], p_option['type'], p_option['value'].strip()
+    expected, choices = OPTION_FORMATS.get(key, (kind, ()))
+    if kind != expected:
+        raise bad_config(f'Opțiunea {key} folosește tipul {expected}.')
+    if kind == 'LISTA':
+        parsed = [part.strip() for part in value.split(',') if part.strip()]
+        if not choices or all(part in choices for part in parsed):
+            return parsed
+    elif kind == 'DA_NU':
+        if value.casefold() in ('0', '1', 'da', 'nu'):
+            return value.casefold() in ('1', 'da')
+    elif kind == 'NUMAR':
+        if re.fullmatch(r'[+-]?[0-9]{1,9}', value):
+            return int(value)
+    elif kind == 'TEXT' and (not choices or value in choices):
+        return value
+    raise bad_config(f'Valoare invalidă pentru opțiunea {key}.')
+
+
+def node_options(p_node):
+    return {option['key']: option_value(option) for option in p_node['options']}
+
+
+def report_spec(p_node, p_options, p_types):
+    spec = {field[0]: p_options[key] for key, field in FIELDS.items() if key in p_options}
+    if 'kind' not in spec or 'filters' not in spec or not p_options.get('GESTIUNI'):
+        raise bad_config(f"Raportul {p_node['code']} are nevoie de TIP_RAPORT, FILTRE și GESTIUNI.")
+    if spec['kind'] in ('documents', 'document_summary', 'food') and 'family' not in spec:
+        raise bad_config(f"Completați FAMILIE pentru raportul {p_node['code']}.")
+    if spec.get('selection_mode') == 'liste_la_radacina' and (
+            spec['kind'] != 'food' or spec['filters'] != ['document']):
+        raise bad_config(f"Selecția listelor la rădăcină cere tipul food și filtrul document ({p_node['code']}).")
+    spec.setdefault('group', 'Magazie')
+    spec.setdefault('mf_selection', None)
+    return {**spec, 'id': p_node['report'], 'label': p_options.get('ETICHETA_RAPORT') or p_node['label'], 'types': p_types}
+
+
+def definitions(p_nodes):
+    options = {code: node_options(node) for code, node in p_nodes.items()}
+    types_by_id = defaultdict(set)
+    for code, node in p_nodes.items():
+        if node['report']:
+            types_by_id[node['report'].casefold()].update(options[code].get('GESTIUNI', ()))
+    specs = {}
+    for code, node in p_nodes.items():
+        if node['report']:
+            allowed = types_by_id[node['report'].casefold()]
+            specs[code] = report_spec(node, options[code], [kind for kind in GESTIUNI if kind in allowed])
+    return options, specs
+
+
+def spec_of(p_nodes, p_name, p_gest_type=None):
+    matching = [node for node in p_nodes.values() if (node['report'] or '').casefold() == str(p_name).casefold()]
+    if not matching:
+        raise NomError('REPORT_UNKNOWN', 'Raportul nu există în catalog.', 404)
+    options = [(node, node_options(node)) for node in matching]
+    types = {kind for _, properties in options for kind in properties.get('GESTIUNI', ())}
+    candidates = [(node, properties) for node, properties in options
+                  if p_gest_type is None or p_gest_type in properties.get('GESTIUNI', ())]
+    if not candidates:
         raise NomError('FORM_NOT_AVAILABLE', 'Raportul nu este disponibil pentru acest tip de gestiune.', 403)
-    selection_mode = MF_SELECTION_MODES.get(spec['id']) if gest_type == 'MF' else None
-    if gest_type == 'OI' and spec['id'] in OI_REPORTS:
-        group, label, selection_mode = OI_REPORTS[spec['id']]
-        spec = {**spec, 'group': group, 'tree_group': group, 'label': label}
-    if spec['id'] == 'Nota_Comanda':
-        if gest_type == 'OI':
-            spec = {**spec, 'tree_group': spec['group']}
-        elif gest_type == 'MF':
-            spec = {**spec, 'group': 'Mijloace fixe'}
-    if spec['kind'] == 'depreciation':
-        filters = ['variant']
-    elif spec.get('ledger') == 'custody':
-        filters = ['category', 'variant', 'receiver']
-    elif spec.get('family') in ('bp', 'bt', 'bs'):
-        filters = ['category', 'variant', 'receiver', 'document']
-    elif spec['kind'] == 'food':
-        filters = ['document']
-    elif spec['kind'] in ('balance', 'product', 'accounts', 'final', 'inventory', 'statement'):
-        filters = ['category', 'variant', 'supplier']
-    elif spec.get('family') in ('bc', 'br') or spec['kind'].startswith('consumption'):
-        filters = ['category', 'variant', 'receiver', 'document']
-    else:
-        filters = ['category', 'variant', 'supplier', 'document']
-    if spec['id'] == 'OI_Balanta':
-        filters = ['category', 'variant']
-    return {**spec, 'filters': filters,
-            'mf_selection': selection_mode,
-            'outgoing_filters': spec.get('family') in ('bc', 'br') or spec['kind'].startswith('consumption')}
+    if p_gest_type is not None and len(candidates) > 1:
+        raise bad_config(f'Raportul {p_name} are mai multe definiții pentru gestiunea {p_gest_type}.')
+    node, properties = min(candidates, key=lambda p_entry: (
+        not any(kind in ('MATERIALE', 'ALIMENTE') for kind in p_entry[1].get('GESTIUNI', ())),
+        p_entry[1].get('ORDINE_CATALOG', 0), p_entry[0]['label']))
+    return report_spec(node, properties, [kind for kind in GESTIUNI if kind in types])
 
 
-def catalog(gest_type):
-    if gest_type == 'OI':
-        warehouse = [spec_of(spec['id'], gest_type) for spec in CATALOG.values()
-                     if gest_type in spec['types'] and spec.get('ledger') != 'custody'
-                     and spec.get('family') not in ('bp', 'bt', 'bs')
-                     and spec['kind'] != 'depreciation']
-        return warehouse + [spec_of(name, gest_type) for name in OI_REPORTS]
-    return [spec_of(spec['id'], gest_type) for spec in CATALOG.values() if gest_type in spec['types']]
+def catalog(p_nodes, p_gest_type, *, p_online=False):
+    options, specs = definitions(p_nodes)
+    ordered = sorted(specs, key=lambda p_code: options[p_code].get('ORDINE_CATALOG', 0))
+    return [specs[code] for code in ordered if p_gest_type in options[code]['GESTIUNI']
+            and (options[code].get('INCLUS_IN_CATALOG', True) or p_online and p_nodes[code]['visible'])]
+
+
+def tree(p_nodes, p_gest_type):
+    children = defaultdict(list)
+    for code, node in p_nodes.items():
+        if node['visible'] and p_gest_type in node_options(node).get('GESTIUNI', GESTIUNI):
+            children[node['parent']].append(code)
+
+    def visit(p_parent):
+        result = []
+        for code in children[p_parent]:
+            node = p_nodes[code]
+            label = node['label']
+            item = {'label': label, 'sortType': 'number', 'sortValue': node['order'],
+                    'sortThen': [{'type': 'text', 'value': label}]}
+            if node['has_children']:
+                descendants = visit(code)
+                if descendants:
+                    result.append({**item, 'id': f'reports:{code}', 'children': descendants})
+            elif node['report']:
+                result.append({**item, 'id': f"doc:{node['report']}"})
+        return result
+
+    return visit(None)

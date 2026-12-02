@@ -1,15 +1,19 @@
 """
-partner_accounts.py -- the bank accounts of the partners (slice AV19-01, table Parteneri_Conturi; owner by supplier since AV19-05).
-Plan: docs/PLANS/PLAN_FURNIZORI.md (§5). Structure: sql/AV19_04_01_conturi_furnizor.sql.
+partner_accounts.py -- the bank accounts of the partners (slice AV19-01, table Parteneri_Conturi; owner by supplier since AV19-05,
+by person since AV20-01).
+Plans: docs/PLANS/PLAN_FURNIZORI.md (§5), docs/PLANS/PLAN_AV_BURSE.md (§5.3). Structure: sql/AV19_04_01_conturi_furnizor.sql,
+sql/AV20_01_01_persoane.sql.
 
 OWNER. An account belongs to exactly one of:
   * a supplier (IdFurnizor, AVACONT_COMUN.Furnizori), shared by every partner row that has it (the same firm in several units);
-  * one partner row (IdPartener), for the codes WITHOUT a supplier (internal partners, scholarship beneficiaries, persons, a code ANAF
-    does not know).
-When a code later receives its supplier, the accounts of the row go to the supplier (`merge_into_supplier`); an IBAN the supplier
-already has stays once and the indicators that used the double row move to the one that stays.
+  * a natural person (IdOm, Persoane of the unit database), shared by every partner code of that CNP (utils/persoane.py);
+  * one partner row (IdPartener), for the codes with neither (internal partners, a code ANAF does not know, a person without a
+    valid CNP).
+When a code later receives its supplier or its person, the accounts of the row go to it (`merge_into_supplier` /
+`merge_into_person`); an IBAN the owner already has stays once and the indicators that used the double row move to the one that
+stays.
 
-READING needs no unit code: the accounts of a partner row are its own plus its supplier's.
+READING needs no unit code: the accounts of a partner row are its own plus its supplier's or its person's.
 
 THE ACCOUNT PROPOSED where one account is asked for (`default_account`): the one marked «implicit»; else the only one; else none --
 the operator chooses.
@@ -31,26 +35,32 @@ class PartnerRefused(ValueError):
 
 
 class Owner:
-    """Whose accounts: `id_furnizor` (a supplier) or `id_partener` (one partner row), never both."""
+    """Whose accounts: `id_furnizor` (a supplier), `id_om` (a person) or `id_partener` (one partner row), exactly one."""
 
-    __slots__ = ("id_furnizor", "id_partener")
+    __slots__ = ("id_furnizor", "id_om", "id_partener")
 
-    def __init__(self, id_furnizor: int = None, id_partener: int = None):
+    def __init__(self, id_furnizor: int = None, id_partener: int = None, id_om: int = None):
         self.id_furnizor = id_furnizor or None
-        self.id_partener = None if self.id_furnizor else id_partener
+        self.id_om = None if self.id_furnizor else (id_om or None)
+        self.id_partener = None if (self.id_furnizor or self.id_om) else id_partener
 
     def where(self, alias: str = "") -> tuple:
         """(condition, parameters) selecting this owner's rows."""
         prefix = alias + "." if alias else ""
         if self.id_furnizor:
             return prefix + "IdFurnizor = %s", (self.id_furnizor,)
+        if self.id_om:
+            return prefix + "IdOm = %s", (self.id_om,)
         return prefix + "IdPartener = %s", (self.id_partener,)
 
+    def _key(self) -> tuple:
+        return self.id_furnizor, self.id_om, self.id_partener
+
     def __eq__(self, other):
-        return isinstance(other, Owner) and (self.id_furnizor, self.id_partener) == (other.id_furnizor, other.id_partener)
+        return isinstance(other, Owner) and self._key() == other._key()
 
     def __hash__(self):
-        return hash((self.id_furnizor, self.id_partener))
+        return hash(self._key())
 
 
 def _text(value) -> str:
@@ -126,15 +136,15 @@ def may_have_supplier(tip, cod_fiscal, unit_cf: str) -> bool:
     return _text(tip) == "1" and not is_internal(tip, cod_fiscal, unit_cf) and bool(furnizori.cf_furnizor(cod_fiscal))
 
 
-def owner_of_row(id_partener: int, id_furnizor) -> Owner:
-    """Who the accounts of this partner row belong to."""
-    return Owner(id_furnizor=id_furnizor) if id_furnizor else Owner(id_partener=id_partener)
+def owner_of_row(id_partener: int, id_furnizor, id_om=None) -> Owner:
+    """Who the accounts of this partner row belong to: its supplier, else its person, else the row."""
+    return Owner(id_furnizor=id_furnizor, id_partener=id_partener, id_om=id_om)
 
 
 # ---------------------------------------------------------------------------------------------
 # reading
 # ---------------------------------------------------------------------------------------------
-_COLUMNS = "C.IdCont, C.IdFurnizor, C.IdPartener, C.IBAN, C.Banca, C.Implicit"
+_COLUMNS = "C.IdCont, C.IdFurnizor, C.IdOm, C.IdPartener, C.IBAN, C.Banca, C.Implicit"
 
 
 def _account(row) -> dict:
@@ -143,9 +153,10 @@ def _account(row) -> dict:
 
 
 def _unique(rows) -> list:
-    """One entry per IBAN, by IdCont; when the same IBAN is both on the supplier and on the row, the supplier's one is kept."""
+    """One entry per IBAN, by IdCont; when the same IBAN is both on the supplier (or the person) and on the row, the supplier's
+    (or the person's) one is kept."""
     by_iban = {}
-    for row in sorted(rows, key=lambda r: (r["IdFurnizor"] is None, int(r["IdCont"]))):
+    for row in sorted(rows, key=lambda r: (r["IdFurnizor"] is None, r["IdOm"] is None, int(r["IdCont"]))):
         by_iban.setdefault(_text(row["IBAN"]), row)
     return [_account(r) for r in sorted(by_iban.values(), key=lambda r: int(r["IdCont"]))]
 
@@ -163,21 +174,32 @@ class AccountBook:
 
     def __init__(self, cursor):
         cursor.execute(f"SELECT {_COLUMNS} FROM {TABLE} C ORDER BY C.IdCont")
-        self._by_supplier, self._by_partner = {}, {}
+        self._by_supplier, self._by_person, self._by_partner = {}, {}, {}
         for row in cursor.fetchall():
             if row["IdFurnizor"] is not None:
                 self._by_supplier.setdefault(int(row["IdFurnizor"]), []).append(row)
+            elif row["IdOm"] is not None:
+                self._by_person.setdefault(int(row["IdOm"]), []).append(row)
             else:
                 self._by_partner.setdefault(int(row["IdPartener"]), []).append(row)
-        cursor.execute("SELECT IdPartener, IdFurnizor FROM Parteneri WHERE IdFurnizor IS NOT NULL")
-        self._supplier_of = {int(r["IdPartener"]): int(r["IdFurnizor"]) for r in cursor.fetchall()}
+        cursor.execute("SELECT IdPartener, IdFurnizor, IdOm FROM Parteneri WHERE IdFurnizor IS NOT NULL OR IdOm IS NOT NULL")
+        self._supplier_of, self._person_of = {}, {}
+        for r in cursor.fetchall():
+            if r["IdFurnizor"] is not None:
+                self._supplier_of[int(r["IdPartener"])] = int(r["IdFurnizor"])
+            if r["IdOm"] is not None:
+                self._person_of[int(r["IdPartener"])] = int(r["IdOm"])
 
     def of_partner(self, id_partener, tip=None, cod_fiscal=None) -> list:
-        """The accounts of a partner row: its own and its supplier's (`tip` and `cod_fiscal` are not needed any more)."""
+        """The accounts of a partner row: its own and its supplier's or its person's (`tip` and `cod_fiscal` are not needed
+        any more)."""
         rows = list(self._by_partner.get(int(id_partener), [])) if id_partener else []
         supplier = self._supplier_of.get(int(id_partener)) if id_partener else None
         if supplier:
             rows += self._by_supplier.get(supplier, [])
+        person = self._person_of.get(int(id_partener)) if id_partener else None
+        if person:
+            rows += self._by_person.get(person, [])
         return _unique(rows)
 
     def of_supplier(self, id_furnizor) -> list:
@@ -187,6 +209,7 @@ class AccountBook:
 _SQL_OF_PARTNER = (
     f"SELECT {_COLUMNS} FROM Parteneri P JOIN {TABLE} C "
     "    ON C.IdPartener = P.IdPartener OR (P.IdFurnizor IS NOT NULL AND C.IdFurnizor = P.IdFurnizor) "
+    "    OR (P.IdOm IS NOT NULL AND C.IdOm = P.IdOm) "
     " WHERE P.IdPartener = %s"
 )
 
@@ -221,7 +244,8 @@ def default_account_sql(alias: str, column: str = "IBAN") -> str:
         raise ValueError(column)
 
     def match(c: str) -> str:
-        return f"({c}.IdPartener = {alias}.IdPartener OR ({alias}.IdFurnizor IS NOT NULL AND {c}.IdFurnizor = {alias}.IdFurnizor))"
+        return (f"({c}.IdPartener = {alias}.IdPartener OR ({alias}.IdFurnizor IS NOT NULL AND {c}.IdFurnizor = {alias}.IdFurnizor) "
+                f"OR ({alias}.IdOm IS NOT NULL AND {c}.IdOm = {alias}.IdOm))")
 
     return (f"(SELECT C.{column} FROM {TABLE} C WHERE {match('C')} AND (C.Implicit <> 0 OR "
             f"(SELECT COUNT(DISTINCT C2.IBAN) FROM {TABLE} C2 WHERE {match('C2')}) = 1) "
@@ -238,8 +262,8 @@ def _owned(cursor, owner: Owner) -> list:
 
 
 def _insert(cursor, owner: Owner, iban: str, banca, implicit: bool) -> int:
-    cursor.execute(f"INSERT INTO {TABLE} (IdFurnizor, IdPartener, IBAN, Banca, Implicit) VALUES (%s, %s, %s, %s, %s)",
-                   (owner.id_furnizor, owner.id_partener, iban, banca or None, 1 if implicit else 0))
+    cursor.execute(f"INSERT INTO {TABLE} (IdFurnizor, IdOm, IdPartener, IBAN, Banca, Implicit) VALUES (%s, %s, %s, %s, %s, %s)",
+                   (owner.id_furnizor, owner.id_om, owner.id_partener, iban, banca or None, 1 if implicit else 0))
     return int(cursor.lastrowid)
 
 
@@ -269,28 +293,40 @@ def ensure_account(cursor, owner: Owner, iban: str, banca, bic: dict) -> int:
     return _insert(cursor, owner, iban, _text(banca) or bank_from_iban(iban, bic), not owned)
 
 
-def merge_into_supplier(cursor, id_partener: int, id_furnizor: int) -> list:
+def _merge_row_into(cursor, id_partener: int, column: str, id_owner: int, label: str) -> list:
     """
-    A partner row received its supplier: the accounts written on the row go to the supplier. An IBAN the supplier already has stays
+    The accounts written on a partner row go to its new owner (`column` = IdFurnizor or IdOm). An IBAN the owner already has stays
     once: the double row is deleted and the indicators that used it move to the one that stays. A moved account gives up its
-    «implicit» mark when the supplier has one already. Returns a line of text for each account moved or merged.
+    «implicit» mark when the owner has one already. Returns a line of text for each account moved or merged.
     """
+    if column not in ("IdFurnizor", "IdOm"):
+        raise ValueError(column)
     lines = []
     for account in _owned(cursor, Owner(id_partener=id_partener)):
-        cursor.execute(f"SELECT IdCont FROM {TABLE} WHERE IdFurnizor = %s AND IBAN = %s", (id_furnizor, account["iban"]))
+        cursor.execute(f"SELECT IdCont FROM {TABLE} WHERE {column} = %s AND IBAN = %s", (id_owner, account["iban"]))
         kept = cursor.fetchall()
         if kept:
             cursor.execute("UPDATE Parteneri_Angajamente_Indicatori SET IdCont = %s WHERE IdCont = %s",
                            (int(kept[0]["IdCont"]), account["id_cont"]))
             cursor.execute(f"DELETE FROM {TABLE} WHERE IdCont = %s", (account["id_cont"],))
-            lines.append(f"{account['iban']} exista deja la furnizor")
+            lines.append(f"{account['iban']} exista deja la {label}")
             continue
-        cursor.execute(f"SELECT 1 FROM {TABLE} WHERE IdFurnizor = %s AND Implicit <> 0 LIMIT 1", (id_furnizor,))
+        cursor.execute(f"SELECT 1 FROM {TABLE} WHERE {column} = %s AND Implicit <> 0 LIMIT 1", (id_owner,))
         marked = bool(cursor.fetchall())
-        cursor.execute(f"UPDATE {TABLE} SET IdFurnizor = %s, IdPartener = NULL, Implicit = %s WHERE IdCont = %s",
-                       (id_furnizor, 0 if marked else (1 if account["implicit"] else 0), account["id_cont"]))
-        lines.append(f"{account['iban']} a trecut la furnizor")
+        cursor.execute(f"UPDATE {TABLE} SET {column} = %s, IdPartener = NULL, Implicit = %s WHERE IdCont = %s",
+                       (id_owner, 0 if marked else (1 if account["implicit"] else 0), account["id_cont"]))
+        lines.append(f"{account['iban']} a trecut la {label}")
     return lines
+
+
+def merge_into_supplier(cursor, id_partener: int, id_furnizor: int) -> list:
+    """A partner row received its supplier: the accounts written on the row go to the supplier (see `_merge_row_into`)."""
+    return _merge_row_into(cursor, id_partener, "IdFurnizor", id_furnizor, "furnizor")
+
+
+def merge_into_person(cursor, id_partener: int, id_om: int) -> list:
+    """Slice AV20-01: a partner row received its person: the accounts written on the row go to the person."""
+    return _merge_row_into(cursor, id_partener, "IdOm", id_om, "persoana")
 
 
 def attach_supplier(cursor, id_partener: int, id_furnizor) -> list:

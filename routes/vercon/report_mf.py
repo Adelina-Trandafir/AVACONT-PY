@@ -5,10 +5,7 @@ from . import bu_mf, stock
 from .nomenclatoare import NomError
 
 
-MODES = {'MF_Bon_BP': 'bons', 'MF_Bon_BT': 'bons', 'MF_Bon_BS': 'bons',
-         'MF_Balanta': 'balance', 'MF_Balanta_Subinv': 'balance',
-         'MF_LISTA_INVENTAR': 'inventory', 'Amortizare': 'depreciation',
-         'Centralizator_Amortizari': 'depreciation'}
+SELECTION_MODES = ('balance', 'bons', 'depreciation', 'inventory')
 
 
 def parse_selection(raw):
@@ -21,7 +18,7 @@ def parse_selection(raw):
         chosen = set()
         for item in items:
             parts = item.split(':')
-            if len(parts) != 6 or parts[0] != 'mf-item' or parts[1] not in MODES.values():
+            if len(parts) != 6 or parts[0] != 'mf-item' or parts[1] not in SELECTION_MODES:
                 raise ValueError()
             values = []
             for value in parts[2:]:

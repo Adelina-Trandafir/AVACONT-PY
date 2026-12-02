@@ -7,6 +7,21 @@ from .report_balance import alphabetical
 MEALS = (('md', 'Mic dejun', 'MicDejun', 'VMD'), ('d', 'Dejun', 'Dejun', 'VD'), ('c', 'Cină / Gustare', 'Cina', 'VC'))
 
 
+def letterhead(p_identity):
+    left = [*p_identity['letterhead']['left'], p_identity['subunit_name']]
+    caption = 'Sef de compartiment'
+    header_form = {
+        't': 'form_grid', 'widths': [60, 40], 'heights': [18, 38], 'cell_edges': True,
+        'cells': [
+            {'column': 0, 'row': 0, 'rowspan': 2, 'text': '\n'.join(left), 'align': 'l', 'size': 9, 'edges': ''},
+            {'column': 1, 'row': 0, 'text': caption, 'size': 9, 'bold': True, 'edges': 'lrt'},
+            {'column': 1, 'row': 1, 'text': '', 'edges': 'lrb'},
+        ],
+    }
+    return {**p_identity, 'letterhead': {'left': left, 'right': caption}, 'header_form': header_form,
+            'elements': [element for element in p_identity['elements'] if element['band'] != 'header']}
+
+
 def build(source, spec, layout):
     headers = source.rows('food_header')
     if len(headers) != 1:

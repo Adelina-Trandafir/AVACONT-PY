@@ -126,7 +126,7 @@ def detalii(cursor, sid, an, id_oper, blocheaza=False):
     cursor.execute("SELECT IdAlocare, IdPlata, IdEvidentiere, IdPrimita, Platit FROM TZ_PlatiFacturi "
                    "WHERE IdPlata = %s OR IdEvidentiere = %s ORDER BY IdAlocare" + blocare, (id_oper, id_oper))
     alocari = cursor.fetchall()
-    cursor.execute("SELECT IdOP, IdOPME, NrOP, Valoare, UpdatedAt FROM TZ_OPuri WHERE IdOper = %s" + blocare, (id_oper,))
+    cursor.execute("SELECT IdOP, IdOPME, NrOP, Valoare, UpdatedAt FROM TZ_OPuri WHERE IdOper = %s ORDER BY IdOP LIMIT 1" + blocare, (id_oper,))   # AV20-04: the first of many orders; any order closes the editor
     op = cursor.fetchone()
     # SLICE-AV08-04: paid also through a payment of the next year (IdEvidentiereAnterior); the same SQL as the delete checks
     cursor.execute("SELECT " + NoteC.SQL_PLATI_PE_EVIDENTA + " AS N FROM TZ_Oper o JOIN TZ_Documente d ON d.IdDocument = o.IdDocument "

@@ -26,8 +26,9 @@ def primitive(value):
     return value
 
 
-def build(cursor, unit, ctx, name, params, gestiune_name, *, source=None, issuer=None):
-    spec = report_catalog.spec_of(name, ctx['type'])
+def build(cursor, unit, ctx, name, params, gestiune_name, *, source=None, issuer=None, p_spec=None):
+    catalog_nodes = report_catalog.read(cursor) if p_spec is None else None
+    spec = p_spec if p_spec is not None else report_catalog.spec_of(catalog_nodes, name, ctx['type'])
     if params.get('mf_selection') and any(item[0] != spec.get('mf_selection') for item in params['mf_selection']):
         raise NomError('REPORT_FILTER', 'Selecția bunurilor OI / MF nu corespunde raportului ales.', 422)
     if params.get('receipt_selection') and not spec.get('incoming_selection'):
@@ -43,7 +44,7 @@ def build(cursor, unit, ctx, name, params, gestiune_name, *, source=None, issuer
             raise NomError('REPORT_SELECTION', 'Raportul necesită o singură selecție: ' + field + '.', 422)
     if params['start'] > params['end'] or ctx['type'] not in ('OI', 'MF') and (params['start'].year != ctx['an'] or params['end'].year != ctx['an']):
         raise NomError('REPORT_PERIOD', 'Alegeți un interval în exercițiul curent.', 422)
-    layout = report_store.read(unit, 'layout', spec['id'])
+    layout = report_store.read(unit, 'layout', spec['id'], p_spec=spec)
     purchase_order = report_purchase_order.active(spec)
     if spec['id'] == report_purchase_order.REPORT_ID:
         saved_form = layout['value'].get('form') == report_purchase_order.FORM
@@ -54,7 +55,8 @@ def build(cursor, unit, ctx, name, params, gestiune_name, *, source=None, issuer
     if spec['id'] == 'OI_Balanta':
         # Use the actual warehouse balance definition, including configured columns.
         # Old saved OI layouts with transfer columns must not restore that structure.
-        reference = report_store.read(unit, 'layout', 'Balanta_produse')
+        reference_spec = report_catalog.spec_of(catalog_nodes, 'Balanta_produse')
+        reference = report_store.read(unit, 'layout', 'Balanta_produse', p_spec=reference_spec)
         balance_reference = reference['version']
         layout = {**layout, 'value': {**reference['value'], 'title': layout['value']['title']}}
     identity = report_store.read(unit, 'unit')
@@ -65,6 +67,8 @@ def build(cursor, unit, ctx, name, params, gestiune_name, *, source=None, issuer
     if purchase_order:
         # The form carries the issuer and signatures on each of its own pages.
         identity['value']['elements'] = []
+    elif spec['id'] == 'ListaAlimente2015':
+        identity['value'] = report_food.letterhead(identity['value'])
     layout = {**layout, 'value': report_identity.display_definition(layout['value'], unit, issuer['name'])}
     if report_voucher.applies(spec):
         # Each document must carry its own form header, also with saved layouts.

@@ -345,8 +345,8 @@ def _load_for_write(repo, ctx, family, doc_id, base_version):
     return table, pk, row
 
 
-def _guard_dependents(cursor, ctx, family, doc_id, action):
-    if family in ('nir', 'storno') and action == 'edit':   # VC14-05: an FCS tied to an e-invoice is locked like a NIR
+def _guard_dependents(cursor, ctx, family, doc_id, action, *, p_number_only=False):
+    if family in ('nir', 'storno') and action == 'edit' and not p_number_only:
         from .efactura_receipts import require_editable
         require_editable(cursor, ctx, doc_id)
     s, g, e = _scope(ctx)

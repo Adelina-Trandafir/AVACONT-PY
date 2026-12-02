@@ -1078,6 +1078,8 @@ def _parser():
     p.set_defaults(fn=cmd_visits)
     from routes.admin_cli import vercon_reports
     vercon_reports.register(sub)
+    from routes.admin_cli import vercon_sfp
+    vercon_sfp.register(sub)
     from routes.admin_cli import vercon_mf_import
     vercon_mf_import.register(sub)
     from routes.admin_cli import vercon_inventory

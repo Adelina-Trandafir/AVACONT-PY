@@ -912,7 +912,7 @@ export function mountDocuments(host, opts) {
       openMenu(anchor, [...(doc.source_missing ? [{ icon: '↔', label: 'Asociază cu un bon de consum', disabled: !state.canWrite || doc.annulled, run: () => run(edit).catch(report) }] : []),
         ...efactura,
         { icon: '✎', label: 'Modifică', rule: efactura.length > 0, disabled: !state.canWrite || doc.annulled, run: () => run(edit).catch(report) },
-        ...(family === 'nir' || doc.number_change ? [{ icon: '#', label: family === 'nir' ? 'Schimbă număr NIR' : 'Modifică număr', disabled: !state.canWrite || state.busy || doc.annulled || family === 'nir' && (doc.has_efactura || editLocked(doc)), run: () => run(changeNumber).catch(report) }] : []),
+        ...(family === 'nir' || doc.number_change ? [{ icon: '#', label: family === 'nir' ? 'Schimbă număr NIR' : 'Modifică număr', disabled: !state.canWrite || state.busy || doc.annulled, run: () => run(changeNumber).catch(report) }] : []),
         ...(family === 'nir' ? [{ icon: '🏢', label: 'Modifică furnizor', disabled: !state.canChangeSupplier || state.busy || doc.annulled || doc.has_efactura, run: () => run(changeSupplier).catch(report) }] : []),   // VC16-03: any period, also a closed exercise
         { icon: '◉', label: 'Previzualizează', run: () => run(preview).catch(report) }, { icon: '◷', label: 'Istoric', run: () => run(history).catch(report) }, { icon: '×', label: 'Anulează', rule: true, disabled: !state.canWrite || doc.annulled || doc.order_locked, run: () => run(cancel).catch(report) }], { align: 'right' });
     } }, treeUi);
@@ -1139,7 +1139,6 @@ export function mountDocuments(host, opts) {
   }
   async function changeNumber() {   // VC16-02
     const doc = state.doc; if (!doc || !state.canWrite || doc.annulled || state.busy) return;
-    if (family === 'nir' && (doc.has_efactura || editLocked(doc))) { say(editMessage(doc) || 'NIR-ul este blocat pentru modificare.', true); return; }
     if (editing()) { say('Salvați sau renunțați la modificările documentului înainte de a schimba numărul.', true); return; }
     const saved = await changeDocumentNumber({ doc, title: config.title, key, isCurrent: () => !abort.signal.aborted && state.doc === doc,
       propose: () => opts.api(url('/number', `&${new URLSearchParams({ date: doc.header.Data, exclude: doc.id, sub: 0 })}`)),

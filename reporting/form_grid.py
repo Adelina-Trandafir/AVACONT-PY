@@ -33,15 +33,16 @@ def pdf(block, available, paragraph, table_type):
     return table
 
 
-def xlsx(sheet, block, first_row, write, widths):
+def xlsx(sheet, block, first_row, write, widths, *, p_observe_widths=True):
     from openpyxl.styles import Alignment, Border, Side
     from openpyxl.utils import get_column_letter
 
     edge = Side(style='thin', color='000000')
-    for index, weight in enumerate(block['widths'], 1):
-        dimension = sheet.column_dimensions[get_column_letter(index)]
-        dimension.width = widths.observe(index, block.get('key_prefix', 'ANTET_BON_') + block['keys'][index - 1],
-                                         weight * 15, dimension.width)
+    if p_observe_widths:
+        for index, weight in enumerate(block['widths'], 1):
+            dimension = sheet.column_dimensions[get_column_letter(index)]
+            dimension.width = widths.observe(index, block.get('key_prefix', 'ANTET_BON_') + block['keys'][index - 1],
+                                             weight * 15, dimension.width)
     for cell in block['cells']:
         column, row = cell['column'] + 1, first_row + cell['row']
         last_column = column + cell.get('colspan', 1) - 1

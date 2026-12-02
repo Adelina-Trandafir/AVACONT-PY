@@ -3,8 +3,8 @@
 Reading the posted operations for «Modificare operatii» (slice AV02-05, the Access form ModificareNC1280 / query qMNC2025). No Flask here.
 
 ONE row per TZ_Oper: every join below is on a key that gives at most one row (TZ_Documente, TZ_NoteC, Clasificatii, TZ_Jurnale by its unique IdJurnal;
-TZ_OPuri by its UNIQUE IdOper; FX_ORD_TBL / FX_ORD by primary key), and the debit / credit side is read through its FIRST line (the amount is the
-sum of the side). Access joined OPuri and PlatiFacturi without grouping and showed an operation twice when an invoice was paid in two payments.
+TZ_OPuri through the FIRST order of the operation, AV20-04: scholarships put many orders on one payment operation, NrOrdine counts them; FX_ORD_TBL /
+FX_ORD by primary key), and the debit / credit side is read through its FIRST line (the amount is the sum of the side). Access joined OPuri and PlatiFacturi without grouping and showed an operation twice when an invoice was paid in two payments.
 
 The same SELECT feeds the list and the delete checks (NoteC.motiv_stergere, SLICE-AV08-04), so a row the list shows as deletable is checked by the same rule on delete.
 """
@@ -24,7 +24,7 @@ SQL_OPERATII = (
     "(SELECT COUNT(*) FROM TZ_Credit x WHERE x.IdOper = o.IdOper) AS LiniiCredit, "
     "pc.SimbolCont AS ContCredit, ppc.CodPartener AS PartCredit, cl.IdPartener AS IdPartCredit, "
     "ot.IDORDTBLP AS OrdRand, ord.Semnatura AS OrdSemnatura, "
-    "op.IdOP, op.NrOP, op.DataOP, op.IdOPME, "
+    "op.IdOP, op.NrOP, op.DataOP, op.IdOPME, (SELECT COUNT(*) FROM TZ_OPuri q WHERE q.IdOper = o.IdOper) AS NrOrdine, "
     "(CASE WHEN op.IdOP IS NULL THEN 0 WHEN EXISTS (SELECT 1 FROM FX_Extrase x WHERE x.IDOP = COALESCE(op.IdOPAccess, op.IdOP)) THEN 1 ELSE 0 END) AS OPExtras, "
     + NoteC.SQL_PLATI_PE_EVIDENTA + " AS PlatiPeEvidenta, "   # SLICE-AV08-04: also the payments of the next year (IdEvidentiereAnterior)
     "(SELECT COUNT(*) FROM TZ_PlatiFacturi pf WHERE pf.IdPlata = o.IdOper) AS FacturiPlatite "
@@ -41,7 +41,7 @@ SQL_OPERATII = (
     "LEFT JOIN Parteneri ppc ON ppc.IdPartener = cl.IdPartener "
     "LEFT JOIN FX_ORD_TBL ot ON ot.IDORDTBLP = o.IdOrdTbl "
     "LEFT JOIN FX_ORD ord ON ord.IDORDP = ot.IDORDP "
-    "LEFT JOIN TZ_OPuri op ON op.IdOper = o.IdOper ")
+    "LEFT JOIN TZ_OPuri op ON op.IdOP = (SELECT MIN(q.IdOP) FROM TZ_OPuri q WHERE q.IdOper = o.IdOper) ")
 
 
 def operatii(cursor, where, params):

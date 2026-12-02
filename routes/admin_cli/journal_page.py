@@ -2,8 +2,11 @@
 journal_page.py -- the verbs of KBotAdmin's page «Triggere» (slice ME07-01). The triggers themselves are generated, compared,
 installed and removed by journal_triggers.py (slice JRN1-01); this module only drives it for the page.
 
-    triggers-state                                   every database (the units and AVACONT_COMUN) with the live state of its
-                                                     trg_jrn_ triggers, and the revisions of the trigger schema
+    triggers-state                                   every database (the units and AVACONT_COMUN) with what the journal tables say
+                                                     about its trg_jrn_ triggers (fast: no information_schema), and the revisions
+                                                     of the trigger schema (slice ME07-02)
+    triggers-check --db D|ALL                        the real read: generated triggers compared with the installed ones, on one
+                                                     database or on all (slow); progress as `LINE<TAB>text`, then the JSON answer
     triggers-apply --db D|ALL [--mode apply|remove]  brings the triggers of one database, or of all, up to date (or removes them);
                                                      prints one progress line per step as `LINE<TAB>text`, then the JSON answer
     triggers-rows --db D|ALL [--limit N]             the last rows the triggers wrote
@@ -149,25 +152,66 @@ def _applied(conn):
 # ---------------------------------------------------------------------------
 # Verbs
 # ---------------------------------------------------------------------------
+def _recorded_counts(conn):
+    """{database: how many triggers JRN_Triggers says are installed}. Read from the journal tables only."""
+    return {r["d"]: r["n"] for r in _rows(conn, "SELECT DbName AS d, COUNT(*) AS n FROM `%s`.`JRN_Triggers` GROUP BY DbName"
+                                          % jt.JOURNAL_DB)}
+
+
+def _entry(db, mark):
+    return {"db": db, "ok": 0, "missing": 0, "stale": 0, "extra": 0, "excluded": 0, "error": "", "checked": False,
+            "up_to_date": False, "revision": mark["IdRevision"] if mark else None,
+            "applied_at": _iso(mark["AppliedAt"]) if mark else ""}
+
+
+def _live_entry(conn, db, mark):
+    """The state of one database read from the server itself: every trigger generated and every trigger installed, compared."""
+    entry = _entry(db, mark)
+    entry["checked"] = True
+    try:
+        _want, rows, skipped = jt.compare(conn, db)
+        for _n, _t, state in rows:
+            key = {jt.STATE_OK: "ok", jt.STATE_MISSING: "missing", jt.STATE_STALE: "stale", jt.STATE_EXTRA: "extra"}[state]
+            entry[key] += 1
+        entry["excluded"] = len(skipped)
+    except (mysql.connector.Error, AdminError) as err:
+        entry["error"] = str(err)
+    entry["up_to_date"] = (entry["error"] == "" and entry["missing"] == 0 and entry["stale"] == 0 and entry["extra"] == 0
+                           and entry["ok"] > 0)
+    return entry
+
+
+def cmd_check(args):
+    """The real read: compares the triggers generated with the ones installed, on one database or on all. Slow on purpose; the
+    page asks for it with a button, and after an «Aplica» that ended with errors."""
+    conn = connect()
+    try:
+        applied = _applied(conn)
+        targets = _targets(conn, args.db)
+        dbs = []
+        for i, db in enumerate(targets, 1):
+            _line("[%d/%d] %s ..." % (i, len(targets), db))
+            dbs.append(_live_entry(conn, db, applied.get(db)))
+        return {"dbs": dbs}
+    finally:
+        conn.close()
+
+
 def cmd_state(args):
+    """The state the page opens with: the revisions and, per database, what the journal tables say (JRN_TriggerDbs, JRN_Triggers).
+    The triggers themselves are not read here (information_schema is slow); `triggers-check` does that."""
     conn = connect()
     try:
         revisions = _current_revision(conn)
         latest = revisions[-1]["IdRevision"]
         applied = _applied(conn)
+        counts = _recorded_counts(conn)
         dbs = []
         for db in _targets(conn, "ALL"):
             mark = applied.get(db)
-            entry = {"db": db, "ok": 0, "missing": 0, "stale": 0, "extra": 0, "excluded": 0, "error": "",
-                     "revision": mark["IdRevision"] if mark else None, "applied_at": _iso(mark["AppliedAt"]) if mark else ""}
-            try:
-                _want, rows, skipped = jt.compare(conn, db)
-                for _n, _t, state in rows:
-                    key = {jt.STATE_OK: "ok", jt.STATE_MISSING: "missing", jt.STATE_STALE: "stale", jt.STATE_EXTRA: "extra"}[state]
-                    entry[key] += 1
-                entry["excluded"] = len(skipped)
-            except (mysql.connector.Error, AdminError) as err:
-                entry["error"] = str(err)
+            entry = _entry(db, mark)
+            entry["ok"] = counts.get(db, 0)
+            entry["up_to_date"] = mark is not None and mark["IdRevision"] >= latest and entry["ok"] > 0
             dbs.append(entry)
         out = []
         for r in reversed(revisions):
@@ -253,6 +297,9 @@ def cmd_rows(args):
 
 def register(sub):
     sub.add_parser("triggers-state").set_defaults(fn=cmd_state)
+    p = sub.add_parser("triggers-check")
+    p.add_argument("--db", required=True)
+    p.set_defaults(fn=cmd_check)
     p = sub.add_parser("triggers-apply")
     p.add_argument("--db", required=True)
     p.add_argument("--mode", choices=("apply", "remove"), default="apply")

@@ -142,7 +142,7 @@ def check(conn, db, param, block):
                        "LEFT JOIN (SELECT IdOper, SUM(Suma) AS S FROM TZ_Credit WHERE IdPartener IN (" + marks + ") GROUP BY IdOper) cr ON cr.IdOper = o.IdOper "
                        "LEFT JOIN (SELECT IdOper, SUM(Suma) AS S FROM TZ_Debit WHERE IdPartener IN (" + marks + ") GROUP BY IdOper) db ON db.IdOper = o.IdOper "
                        "LEFT JOIN (SELECT IdEvidentiere, SUM(Platit) AS S FROM TZ_PlatiFacturi WHERE IdEvidentiere IS NOT NULL GROUP BY IdEvidentiere) al ON al.IdEvidentiere = o.IdOper "
-                       "LEFT JOIN TZ_OPuri op ON op.IdOper = o.IdOper "
+                       "LEFT JOIN (SELECT IdOper, MIN(NrOP) AS NrOP FROM TZ_OPuri GROUP BY IdOper) op ON op.IdOper = o.IdOper "   # AV20-04: one row per operation
                        "WHERE cr.IdOper IS NOT NULL OR db.IdOper IS NOT NULL "
                        "ORDER BY s.SursaSector, n.IdSubunitate, n.An, d.DataDocument, o.IdOper", ids + ids)
 

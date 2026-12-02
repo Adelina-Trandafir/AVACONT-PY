@@ -2,7 +2,7 @@
 import { el, scope, field, paintTree, pdfPreview, CheckBox } from './ui.js';
 import { messageBox } from '../utils/confirm-box.js';
 import { mountSelection, selectionHeader, selectionFilters, selectionError } from './report-selection.js';
-import { reportNodes } from './report-result.js';
+import { orderItems } from '../utils/typed-order.js';
 import { format as formatField } from './fields.js';
 import { reportPeriod } from './report-period.js';
 import { reportPeriodAction } from './report-period-action.js';
@@ -69,6 +69,7 @@ export function mountReports(host, { api, sel }) {
   root.append(left, center, right, actions); host.replaceChildren(root);
 
   const selectionKind = report => {
+    if (report.kind === 'food') return 'food';
     if (report.mf_selection) return 'mf-' + report.mf_selection;
     if (report.outgoing_selection) {
       if (report.receiver_options) return showReceivers.checked ? 'outgoing-receivers' : 'outgoing-accounts-documents';
@@ -118,6 +119,7 @@ export function mountReports(host, { api, sel }) {
     try {
       const endpoint = `/api/vercon/reports/${encodeURIComponent(name)}/selection`;
       const base = query(false);
+      base.set('presentation', 'sfp');
       if (state.documentMode) base.set('selection_mode', 'documents');
       else if (state.selectionKind === 'outgoing-receivers') base.set('selection_mode', 'receivers');
       const initial = new URLSearchParams(base); initial.set('branch', 'root');
@@ -211,12 +213,13 @@ export function mountReports(host, { api, sel }) {
   excel.addEventListener('click', () => void exportReport('xlsx'));
   const ready = (async () => {
     try {
-      const data = await api(`/api/vercon/reports/catalog?${new URLSearchParams(sel())}`);
+      const catalogQuery = new URLSearchParams({ ...sel(), presentation: 'sfp' });
+      const data = await api(`/api/vercon/reports/catalog?${catalogQuery}`);
       if (state.destroyed) return;
       periodCatalog = data;
       periods.configure(data, begin, end);
       const reports = data.reports;
-      const nodes = reportNodes(reports), categories = new Map();
+      const nodes = orderItems(data.tree), categories = new Map();
       const indexCategories = (items, category = null, depth = 0) => {
         for (const node of items) {
           if (node.id.startsWith('doc:')) categories.set(node.id.slice(4), category);
@@ -230,6 +233,12 @@ export function mountReports(host, { api, sel }) {
         const category = categories.get(name);
         const sameCategory = category != null && category === state.category
           && !report.mf_selection && !state.report?.mf_selection;
+        const sameSelection = sameCategory && selectionKind(report) === selectionKind(state.report)
+          && report.kind.startsWith('consumption') === state.report.kind.startsWith('consumption')
+          && ['family', 'ledger', 'incoming_family', 'selection_mode', 'include_storno', 'include_returns',
+            'outgoing_selection', 'incoming_selection', 'document_options', 'receiver_options'].every(
+            p_key => report[p_key] === state.report[p_key])
+          && String(report.filters) === String(state.report.filters);
         balanceOptions.hidden = report?.kind !== 'balance';
         documentOptions.hidden = !report.document_options;
         receiverOptions.hidden = !report.receiver_options;
@@ -243,10 +252,8 @@ export function mountReports(host, { api, sel }) {
         end.input.setAttribute('aria-label', dateOnly ? 'La data' : 'Dată sfârșit');
         end.input._picker.field.setAttribute('aria-label', dateOnly ? 'La data' : 'Dată sfârșit');
         state.name = name; state.label = report.label; state.report = report; state.category = category;
-        // OI/MF reports have distinct trees and reload on report changes. The other
-        // reports retain the existing category-based selection reuse.
-        if (sameCategory && (selectionTree || state.loading)) {
-          state.spec = state.loading ? null : report; invalidate();
+        if (sameSelection && selectionTree && !state.loading) {
+          state.spec = report; invalidate();
           return;
         }
         ++state.lookupSeq; state.checked = []; state.spec = null; invalidate(); return lookups();

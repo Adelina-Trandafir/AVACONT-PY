@@ -39,7 +39,7 @@ def receipt_supplier_sql(cursor, nir='n'):
     return fiscal_sql(nir + '.CodPartener')
 
 
-def allocations(cursor, sending_id=None, receipt_scope=None):
+def allocations(cursor, sending_id=None, receipt_scope=None, *, p_nir_id=None):
     filters, args = [], []
     if sending_id is not None:
         filters.append('a.ID_TRIMITERE=%s')
@@ -47,6 +47,9 @@ def allocations(cursor, sending_id=None, receipt_scope=None):
     if receipt_scope is not None:
         filters.append('a.SUBUNIT_ID=%s AND a.GESTIUNE_ID=%s AND a.EXERCITIU_ID=%s')
         args.extend(receipt_scope)
+    if p_nir_id is not None:
+        filters.append('a.NIR_ID=%s')
+        args.append(p_nir_id)
     supplier = receipt_supplier_sql(cursor)
     return rows(cursor,
         'SELECT a.*, p.Denumire AS NUME_EFACTURA, '

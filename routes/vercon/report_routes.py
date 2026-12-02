@@ -139,25 +139,32 @@ def register(bp, guard, scoped, session, build):
     @guard('raport')
     def catalog():
         vctx = scoped('raport')
+        gest_type = vctx['gestiune']['type']
+        online = request.args.get('presentation') == 'sfp'
         with session(False) as cursor:
             ctx, _ = build(cursor, vctx, None, False)
             period = report_period.catalog_period(cursor, ctx)
-        return {'reports': report_catalog.catalog(vctx['gestiune']['type']), **period}
+            catalog_nodes = report_catalog.read(cursor)
+        result = {'reports': report_catalog.catalog(catalog_nodes, gest_type, p_online=online), **period}
+        if online:
+            result['tree'] = report_catalog.tree(catalog_nodes, gest_type)
+        return result
 
     @bp.get('/api/vercon/reports/<name>/selection')
     @guard('raport')
     def lookups(name):
         vctx = scoped('raport')
-        spec = report_catalog.spec_of(name, vctx['gestiune']['type'])
         params = selection()
         with session(False) as cursor:
             ctx, _ = build(cursor, vctx, None, False)
+            spec = report_catalog.spec_of(report_catalog.read(cursor), name, ctx['type'])
             source = report_data.Source(cursor, g.portal['db_name'], ctx, params)
             branch = request.args.get('branch')
             if branch is not None or spec.get('mf_selection'):
                 return report_selection.selection_branch(source, spec, branch or 'root', recursive=request.args.get('recursive') == '1',
                                                          documents=request.args.get('selection_mode') == 'documents',
-                                                         receivers=request.args.get('selection_mode') == 'receivers')
+                                                         receivers=request.args.get('selection_mode') == 'receivers',
+                                                         p_online=request.args.get('presentation') == 'sfp')
             variants = list(source.metadata().values())
             categories = {r['category']: r['account'] for r in variants}
             documents, suppliers, receivers = {}, {}, {}
@@ -224,7 +231,7 @@ def register(bp, guard, scoped, session, build):
             model = cache().get(owner(ctx), token)
             if model.get('letterhead_version') != report_identity.VERSION:
                 raise NomError('REPORT_EXPIRED', 'Generați din nou raportul pentru antetul actualizat.', 409)
-            spec = report_catalog.spec_of(model['report_name'], ctx['type'])
+            spec = report_catalog.spec_of(report_catalog.read(cursor), model['report_name'], ctx['type'])
             if spec['id'] == report_purchase_order.REPORT_ID:
                 form = model['layout'].get('form') == report_purchase_order.FORM
                 if form != report_purchase_order.active(spec):

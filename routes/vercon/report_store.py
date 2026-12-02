@@ -11,7 +11,7 @@ import os
 from pathlib import Path
 import re
 import tempfile
-from . import report_catalog, report_layouts, report_query, report_validation, report_receipt_dates
+from . import report_layouts, report_query, report_validation, report_receipt_dates
 from .nomenclatoare import NomError
 
 BASE = Path(__file__).resolve().parents[2]
@@ -22,22 +22,26 @@ QUERY_KEYS = ('metadata', 'ledger', 'receipts', 'consumption', 'committee', 'foo
               'oi_documents', 'custody_ledger', 'oi_accounts', 'oi_holders')
 
 
-def _path(unit, part, key):
+def layout_slug(p_key):
+    # One editable layout for NIR and FCS.
+    canonical = 'nir' if str(p_key).casefold() == 'nir_storno' else str(p_key).casefold()
+    return re.sub(r'[^a-z0-9_-]', '_', canonical)
+
+
+def _path(unit, part, key, p_spec):
     if not re.fullmatch(r'[A-Za-z0-9_]{1,64}', str(unit)):
         raise NomError('REPORT_CONFIG', 'Unitate invalidă.', 422)
     if part == 'query' and key not in QUERY_KEYS:
         raise NomError('REPORT_CONFIG', 'Sursă SQL necunoscută.', 422)
-    if part == 'layout' and str(key).casefold() not in report_catalog.CATALOG:
+    if part == 'layout' and (not p_spec or str(key).casefold() != p_spec['id'].casefold()):
         raise NomError('REPORT_CONFIG', 'Machetă necunoscută.', 422)
     if part not in ('query', 'layout', 'unit'):
         raise NomError('REPORT_CONFIG', 'Tip de configurare invalid.', 422)
-    # One editable layout for NIR and FCS. Legacy layout-nir_storno.json is left untouched.
-    canonical = 'nir' if part == 'layout' and str(key).casefold() == 'nir_storno' else str(key).casefold()
-    slug = re.sub(r'[^a-z0-9_-]', '_', canonical) if part != 'unit' else 'identity'
+    slug = layout_slug(key) if part == 'layout' else key if part == 'query' else 'identity'
     return ROOT / unit / f'{part}-{slug}.json'
 
 
-def _default(unit, part, key):
+def _default(unit, part, key, p_spec):
     if part == 'query':
         path = QUERIES / (key + '.sql')
         try:
@@ -49,13 +53,13 @@ def _default(unit, part, key):
                            'Contactați administratorul pentru republicarea resurselor.', 503) from None
     if part == 'unit':
         return report_layouts.unit_default(unit)
-    return report_layouts.default(report_catalog.CATALOG[str(key).casefold()])
+    return report_layouts.default(p_spec)
 
 
-def read(unit, part, key=''):
-    path = _path(unit, part, key)
+def read(unit, part, key='', *, p_spec=None):
+    path = _path(unit, part, key, p_spec)
     raw = path.read_bytes() if path.exists() else b''
-    data = json.loads(raw)['value'] if raw else _default(unit, part, key)
+    data = json.loads(raw)['value'] if raw else _default(unit, part, key, p_spec)
     if part == 'query':
         data = report_query.fiscal_sources(data)
         data = report_receipt_dates.query(data, key)
@@ -89,11 +93,11 @@ def _lock(path):
         lock.unlink(missing_ok=True)
 
 
-def save(unit, part, key, value, version, actor):
+def save(unit, part, key, value, version, actor, *, p_spec=None):
     validate(part, value)
-    path = _path(unit, part, key)
+    path = _path(unit, part, key, p_spec)
     with _lock(path):
-        current = read(unit, part, key)
+        current = read(unit, part, key, p_spec=p_spec)
         if current['version'] != version:
             raise NomError('REPORT_CONFLICT', 'Configurarea s-a schimbat. Recitiți înainte de salvare.', 409)
         payload = {'value': deepcopy(value), 'actor': actor, 'previous': current['version']}
@@ -113,4 +117,4 @@ def save(unit, part, key, value, version, actor):
         finally:
             if os.path.exists(name):
                 os.unlink(name)
-    return read(unit, part, key)
+    return read(unit, part, key, p_spec=p_spec)

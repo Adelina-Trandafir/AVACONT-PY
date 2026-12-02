@@ -2,7 +2,7 @@
 import { numberValue } from './receipt-number.js';
 import { confirmBox, reasonBox } from '../utils/confirm-box.js';
 import { format, formatMoney, parse } from './fields.js';
-import { el, scope, field, column, grid, paintTree, refreshTree, groupedNodes, docNode, modal, rowMenu, openMenu, showMessage, statusBar, CheckBox } from './ui.js';
+import { el, scope, field, column, grid, paintTree, refreshTree, markSelected, groupedNodes, docNode, modal, rowMenu, openMenu, showMessage, statusBar, CheckBox } from './ui.js';
 import { documentReport } from './document-report.js';
 import { showDocumentHistory } from './document-history.js';
 import { changeDocumentNumber } from './number-change.js';
@@ -27,6 +27,7 @@ export function mountLista(host, opts) {
   const state = { docs: [], lookups: { dishes: [] }, doc: null, draft: null, mode: 'view', dirty: false, canWrite: false, closed: false, zec: 4, request: null };
   const headUi = scope(), mealUi = scope(), bonsUi = scope(), treeUi = scope(), dialogs = scope();
   const inputs = new Map(); let disposed = false, generation = 0, balanceSequence = 0, openingBalance = null, bonsGrid;
+  let savedTree, treeAddButton, displayedLists;
   const status = el('span', { className: 'vc-save-status', role: 'status' });
   const title = el('h3'), pill = el('span', { className: 'vc-pill' });
   const head = el('div', { className: 'vc-grid vc-doc__header' }), meals = el('div', { className: 'vc-lista__meals' });
@@ -366,7 +367,13 @@ export function mountLista(host, opts) {
     } });
   }
   function paintSaved() {
-    treeUi.clear(); treeHost.hidden = editing(); if (editing()) { treeHost.replaceChildren(); return; }
+    treeHost.hidden = editing();
+    if (treeHost.hidden) return;
+    treeAddButton?.setEnabled(state.canWrite);
+    if (savedTree && displayedLists === state.docs) {
+      markSelected(savedTree, state.doc?.id);
+      return;
+    }
     const months = new Map();
     for (const row of state.docs) {
       const month = row.date?.slice(0, 7) || '';
@@ -380,7 +387,12 @@ export function mountLista(host, opts) {
       children: rows.map(row => ({ ...docNode(row, 'Lista ' + row.number + ' • ' + dateText(row.date) + (row.annulled ? ' • anulată' : ''), formatMoney(row.total)),
         sortType: 'date', sortValue: row.date, sortDirection: 'desc', sortThen: [{ type: 'number', value: row.number }] })),
     }));
-    paintTree(treeHost, nodes, { title: 'Liste salvate', showSearchBox: false, collapsed: true, selected: state.doc?.id, onSelect: (id) => openDoc(id).catch(report), onAction: (id, anchor) => openMenu(anchor, [
+    displayedLists = state.docs;
+    if (savedTree) {
+      refreshTree(savedTree, nodes, state.doc?.id);
+      return;
+    }
+    savedTree = paintTree(treeHost, nodes, { title: 'Liste salvate', showSearchBox: false, collapsed: true, selected: state.doc?.id, onSelect: (id) => openDoc(id).catch(report), onAction: (id, anchor) => openMenu(anchor, [
       { label: 'Deschide', run: () => openDoc(id) },
       { label: editLabel(state.docs.find(row => String(row.id) === id)), disabled: !state.canWrite || !canModify(state.docs.find(row => String(row.id) === id)), run: async () => { await openDoc(id); if (!disposed && state.doc && String(state.doc.id) === id) startEdit(); } },
       { icon: '#', label: 'Modifică număr', disabled: !state.canWrite || !state.docs.find(row => String(row.id) === id)?.number_change,
@@ -392,7 +404,7 @@ export function mountLista(host, opts) {
       { label: 'Istoric', run: async () => { await openDoc(id); if (!disposed && state.doc && String(state.doc.id) === id) await history(); } },
       { label: 'Anulează lista', disabled: !state.canWrite || state.docs.some((row) => String(row.id) === id && (row.annulled || row.order_locked)), run: async () => { await openDoc(id); if (!disposed && state.doc && String(state.doc.id) === id) await cancelList(); } },
     ]) }, treeUi);
-    treeUi.own(new ActionAddButton(treeHost.querySelector(':scope > h4'), {
+    treeAddButton = treeUi.own(new ActionAddButton(treeHost.querySelector(':scope > h4'), {
       className: 'vc-lista__tree-add', title: 'Adaugă listă de alimente', disabled: !state.canWrite,
       onClick: () => startAdd().catch(report),
     }));

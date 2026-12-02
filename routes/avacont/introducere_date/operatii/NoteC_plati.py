@@ -338,6 +338,10 @@ def sterge_plata(cursor, id_op):
         raise PlatiEroare(motiv + " Plata și ordinul nu se mai pot șterge.", "OP_BLOCAT")
     cursor.execute("SELECT IdOper, NrOP FROM TZ_OPuri WHERE IdOP = %s FOR UPDATE", (id_op,))
     op = cursor.fetchone()
+    # AV20-04: the payment operation of a scholarship carries many orders; deleting one order would delete the operation under the others
+    cursor.execute("SELECT COUNT(*) AS N FROM TZ_OPuri WHERE IdOper = %s AND IdOP <> %s", (op["IdOper"], id_op))
+    if int(cursor.fetchone()["N"] or 0) > 0:
+        raise PlatiEroare("Plata are mai multe ordine de plată (burse) și nu se șterge de aici.", "PLATA_CU_MAI_MULTE_ORDINE")
     cursor.execute("SELECT o.IdDocument, o.IdOrdTbl, d.IdNota, d.DataDocument, n.IdSubunitate, n.An FROM TZ_Oper o JOIN TZ_Documente d ON d.IdDocument = o.IdDocument "
                    "JOIN TZ_NoteC n ON n.IdNota = d.IdNota WHERE o.IdOper = %s FOR UPDATE", (op["IdOper"],))
     doc = cursor.fetchone()
