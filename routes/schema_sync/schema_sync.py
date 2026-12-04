@@ -26,6 +26,20 @@ Three ways to run it:
         proc_ExecuteSchemaDiff. Nothing in this package uses them, and
         left in place they can be called directly, bypassing the
         destructive gate.
+
+SLICE-ME21-01 added two options:
+
+    --tables A,B,C
+        Compare only these tables and the ones their keys tie them to
+        (see schema_scope.py) instead of the whole schema. Works with
+        --view, --run and the default.
+
+    --run-plan <fingerprint>
+        Execute the plan that --view just recorded, WITHOUT comparing again.
+        --view prints "Amprenta planului: <fingerprint>"; the run refuses
+        (exit 4, nothing executed) when the rows waiting are no longer
+        exactly that plan. Destructive rows still need --allow-destructive
+        and the typed DA.
 """
 
 import argparse
@@ -37,13 +51,17 @@ import mysql.connector
 
 from .schema_common import (OUT_DIR, SchemaSyncError, check_prerequisites,
                             connect, discover_targets, drop_legacy_procedures,
-                            ensure_control_table, list_unit_databases,
-                            parse_targets, setup_logging, summarise,
-                            verify_targets)
+                            ensure_control_table, fetch_pending,
+                            list_unit_databases, parse_targets, setup_logging,
+                            summarise, verify_targets)
 from .schema_execute import (confirm_destructive, execute_rows,
-                             refuse_destructive, render_sql, report,
-                             take_backups)
+                             plan_fingerprint, refuse_destructive, render_sql,
+                             report, take_backups)
 from .schema_generate import generate
+from .schema_scope import parse_tables
+
+# Exit code: the plan waiting is no longer the one that was confirmed.
+EXIT_PLAN_CHANGED = 4
 
 
 # Every --list-targets data line starts with this, so a caller parsing the
@@ -62,6 +80,43 @@ def _ask(prompt: str, choices: tuple) -> str:
         if answer in choices:
             return answer
         print(f"Răspunsuri acceptate: {options}")
+
+
+def _execute_plan(conn, rows, destructive, args, logger) -> int:
+    """The gate and the execution of a plan, shared by --run and --run-plan."""
+    if destructive and not args.allow_destructive:
+        return refuse_destructive(destructive, logger)
+
+    dumps = {}
+    if destructive:
+        dumps = take_backups(destructive, args.backup_dir,
+                             args.skip_backup, logger)
+        if not confirm_destructive(destructive, logger):
+            return 3
+
+    ok, failed, first_failure = execute_rows(
+        conn, rows, logger, stop_on_error=not args.continue_on_error)
+    report(rows, ok, failed, dumps, first_failure, logger)
+    return 0 if failed == 0 else 1
+
+
+def _run_confirmed_plan(conn, targets, args, logger) -> int:
+    """--run-plan: execute the rows --view left waiting, only if they are still that plan."""
+    rows = fetch_pending(conn, targets)
+    if not rows:
+        logger.error("Planul confirmat nu mai există: nu e nimic în așteptare. "
+                     "Nu s-a executat nimic; refaceți verificarea.")
+        return EXIT_PLAN_CHANGED
+    found = plan_fingerprint(rows)
+    if found != args.run_plan:
+        logger.error("Planul în așteptare nu mai este cel confirmat (amprentă %s, "
+                     "confirmat %s). Nu s-a executat nimic; refaceți verificarea.",
+                     found, args.run_plan)
+        return EXIT_PLAN_CHANGED
+    logger.info("Execut planul confirmat (amprentă %s, %d instrucțiuni), fără o "
+                "nouă comparație.", found, len(rows))
+    destructive = [r for r in rows if r["is_destructive"]]
+    return _execute_plan(conn, rows, destructive, args, logger)
 
 
 def main(argv=None) -> int:
@@ -86,11 +141,22 @@ def main(argv=None) -> int:
                         help="Scrie bazele de unitate (nume care încep cu "
                              "trei cifre), una pe linie, și iese.")
     parser.add_argument("--targets", default=None)
+    parser.add_argument("--tables", default=None,
+                        help="Compară doar aceste tabele și cele legate de ele "
+                             "prin chei, nu toată schema.")
+    parser.add_argument("--run-plan", default=None, metavar="AMPRENTA",
+                        help="Execută planul lăsat de --view, fără o nouă "
+                             "comparație, dacă amprenta lui se potrivește.")
     parser.add_argument("--verbose", action="store_true")
     args = parser.parse_args(argv)
 
     if args.view and args.run:
         print("--view și --run se exclud reciproc.", file=sys.stderr)
+        return 1
+    if args.run_plan and (args.view or args.run or args.tables or args.list_targets
+                          or args.drop_legacy):
+        print("--run-plan nu se combină cu --view, --run, --tables, "
+              "--list-targets sau --drop-legacy.", file=sys.stderr)
         return 1
 
     logger = setup_logging(args.verbose)
@@ -117,8 +183,12 @@ def main(argv=None) -> int:
         targets = (verify_targets(conn, parse_targets(args.targets), logger)
                    if args.targets else discover_targets(conn, logger))
 
+        if args.run_plan:
+            return _run_confirmed_plan(conn, targets, args, logger)
+
+        tables = parse_tables(args.tables) if args.tables else None
         rows = generate(conn, targets, args.mode, logger,
-                        reset=not args.no_reset)
+                        reset=not args.no_reset, tables=tables)
         if not rows:
             logger.info(
                 "REZULTAT: structura din AVACONT_SURSA se regăsește deja "
@@ -133,6 +203,7 @@ def main(argv=None) -> int:
         with open(out_path, "w", encoding="utf-8") as fh:
             fh.write(render_sql(rows))
         logger.info("Instrucțiunile scrise în: %s", os.path.abspath(out_path))
+        logger.info("Amprenta planului: %s", plan_fingerprint(rows))
 
         destructive = [r for r in rows if r["is_destructive"]]
         print()
@@ -155,20 +226,7 @@ def main(argv=None) -> int:
                             "în așteptare.")
                 return 0
 
-        if destructive and not args.allow_destructive:
-            return refuse_destructive(destructive, logger)
-
-        dumps = {}
-        if destructive:
-            dumps = take_backups(destructive, args.backup_dir,
-                                 args.skip_backup, logger)
-            if not confirm_destructive(destructive, logger):
-                return 3
-
-        ok, failed, first_failure = execute_rows(
-            conn, rows, logger, stop_on_error=not args.continue_on_error)
-        report(rows, ok, failed, dumps, first_failure, logger)
-        return 0 if failed == 0 else 1
+        return _execute_plan(conn, rows, destructive, args, logger)
 
     except SchemaSyncError as exc:
         logger.error("%s", exc)

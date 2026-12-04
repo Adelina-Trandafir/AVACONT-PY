@@ -4,7 +4,7 @@ The «Parteneri» window of K-BOT (slice 0087-02): the partners of the session's
 details and their «coduri angajament» (since slice 0121-03: the links of the supplier's CodFiscal in
 Parteneri_Angajamente / Parteneri_Angajamente_Indicatori, see partner_links.py).
 
-    GET    /api/forexe/nomenclatoare/parteneri[?grupuri=toate]
+    GET    /api/forexe/nomenclatoare/parteneri[?grupuri=toate[&filtre=macheta]]
         -> 200 { "partners": [ { "id_partener", "id_unitate", "ss", "cod_partener", "denumire",
                                  "cod_fiscal", "cont_iban", "banca", "adresa", "tip", "ascuns",
                                  "grup": "furnizor" | "intern" | "burse",
@@ -48,6 +48,8 @@ MAPPING (MariaDB_Schema/AVACONT_SURSA.sql)
     with the unit's own code; never grouped by fiscal code, no angajament codes, "activ" by IdPartener only) and the
     scholarship beneficiaries ("burse": Tip 3; one partner per CNP). The unit's own code is
     AVACONT_COMUN.Unitati_Date.CodFiscal, else Unitati.CF.
+  * SLICE-AV20-12, `grupuri=toate&filtre=macheta`: every local row and its supplier, person and commitment membership
+    for the exclusive filters. The ANAF and beneficiary choices keep the legacy supplier representatives.
   * A save keeps the partner's Tip; a new partner is Tip 1.
   * Accounts (slice AV19-01, utils/partner_accounts.py): a partner has a list of accounts; "cont_iban" / "banca" of the
     answer are the proposed one (marked «implicit», else the only one, else empty). A K-BOT version from before the list
@@ -110,9 +112,8 @@ _ACTIVE_BY_CF = (
 )
 _ACTIVE = "(" + _ACTIVE_BY_ID + " OR " + _ACTIVE_BY_CF + ")"
 # The fiscal-code filters that need normalizing (unit CF, grouping) are applied in Python.
-# Hidden rows (Ascuns = 1) are sent too: the query 0122_08 hides every partner nothing uses, and the window must still
-# list those when «Arata partenerii fara activitate» is ticked. Ordered visible-first, then by IdPartener, so the first
-# row of each fiscal code (the one kept) is a visible one when the code has one.
+# Hidden rows (Ascuns = 1) are sent too. Visible-first ordering lets the legacy catalog and the ANAF
+# selection prefer the visible row when a fiscal code occurs more than once.
 _SQL_PARTNERS_HEAD = (
     "SELECT P.IdPartener, P.IdUnitate, U.SursaSector, P.CodPartener, P.DenumirePartener, "
     "       P.CodFiscal, P.Adresa, P.Tip, P.Ascuns, P.IdFurnizor, "
@@ -249,6 +250,46 @@ def _listed(rows, unit_cf: str, every_group: bool) -> list:
     return result
 
 
+def _macheta_partners(p_cursor, p_rows, p_unit_cf, p_book, p_codes, p_suppliers, p_beneficiaries, p_bic) -> list:
+    """Every local row for the exclusive filters. Keep the existing supplier representatives for ANAF and beneficiaries."""
+    representatives = {r["IdPartener"] for group, r in _listed(p_rows, p_unit_cf, True) if group == "furnizor"}
+    supplier_ids_by_cf = {supplier["cod_fiscal"]: supplier_id for supplier_id, supplier in p_suppliers.items()}
+    try:
+        p_cursor.execute(f"SELECT CNP FROM {persoane.TABLE}")
+        cnps = {r["CNP"] for r in p_cursor.fetchall()}
+    except mysql.connector.Error as error:
+        if error.errno != _ER_NO_TABLE:
+            raise
+        logger.warning("[forexe.parteneri_edit] Persoane does not exist: no natural persons")
+        cnps = set()
+
+    partners = []
+    for row in p_rows:
+        tip = _text(row["Tip"])
+        if accounts.is_internal(tip, row["CodFiscal"], p_unit_cf):
+            group = "intern"
+        elif tip == "1" and anaf.normalize_cf(row["CodFiscal"]):
+            group = "furnizor"
+        elif tip == "3":
+            group = "burse"
+        else:
+            group = "altul"
+
+        partner = _partner_json(group, row, p_book, p_codes, p_suppliers, p_beneficiaries, p_bic)
+        supplier_id = (partner["furnizor"] or {}).get("id_furnizor")
+        if supplier_id is None:
+            supplier_id = supplier_ids_by_cf.get(furnizori.cf_furnizor(row["CodFiscal"]))
+        cnp = "".join(partner["cod_fiscal"].split())
+        partner.update({
+            "in_furnizori": supplier_id is not None,
+            "in_persoane": row["Tip"] is not None and tip != "2" and cnp in cnps,
+            "are_angajamente": bool(p_codes.get(supplier_id)),
+            "reprezentant_furnizor": row["IdPartener"] in representatives,
+        })
+        partners.append(partner)
+    return partners
+
+
 def _partner_json(group: str, r, book, codes: dict, suppliers: dict, beneficiaries: dict, bic: dict) -> dict:
     owned = book.of_partner(r["IdPartener"])
     id_furnizor = int(r["IdFurnizor"]) if r["IdFurnizor"] is not None else None
@@ -288,6 +329,7 @@ def get_parteneri():
     """Every partner of the session's database, with its codes and the lists the window needs."""
     db_name = g.session.db_name
     every_group = request.args.get("grupuri") == "toate"
+    macheta_filters = every_group and request.args.get("filtre") == "macheta"
     conn = None
     try:
         unit_cf, bic = _comun_lookups(db_name)
@@ -298,8 +340,12 @@ def get_parteneri():
         beneficiaries = _beneficiaries(cursor)
         book = accounts.AccountBook(cursor)
         cursor.execute(_SQL_EVERY_PARTNER if every_group else _SQL_SUPPLIERS)
-        partners = [_partner_json(group, r, book, codes, suppliers, beneficiaries, bic)
-                    for group, r in _listed(cursor.fetchall(), unit_cf, every_group)]
+        rows = cursor.fetchall()
+        if macheta_filters:
+            partners = _macheta_partners(cursor, rows, unit_cf, book, codes, suppliers, beneficiaries, bic)
+        else:
+            partners = [_partner_json(group, r, book, codes, suppliers, beneficiaries, bic)
+                        for group, r in _listed(rows, unit_cf, every_group)]
         cursor.execute(_SQL_CLSF)
         clasificatii = [{
             "id_clsf": int(r["IDClsf"]),

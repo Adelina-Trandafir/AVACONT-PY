@@ -29,8 +29,8 @@ import json
 from datetime import date, datetime, timedelta
 from decimal import Decimal
 
-from routes.admin_cli.admin_common import AdminError, _iso, _q, _resolve_db, _rows
-from routes.schema_sync.schema_common import COMMON_DB, connect
+from routes.admin_cli.admin_common import AdminError, _iso, _q, _resolve_db, _rows, _unit_dbs
+from routes.schema_sync.schema_common import COMMON_DB, SOURCE_DB, connect
 
 MAX_PAGE = 5000
 DEFAULT_PAGE = 1000
@@ -69,17 +69,19 @@ def _one_db(conn, wanted):
     return dbs[0]
 
 
-def _tables(conn, db):
-    return _rows(conn,
-                 "SELECT TABLE_NAME AS name, TABLE_TYPE AS kind, ENGINE AS engine, TABLE_ROWS AS rows_est, "
+_TABLE_FIELDS = ("SELECT TABLE_NAME AS name, TABLE_TYPE AS kind, ENGINE AS engine, TABLE_ROWS AS rows_est, "
                  "DATA_LENGTH AS data_bytes, INDEX_LENGTH AS index_bytes, AUTO_INCREMENT AS auto_increment, "
                  "CREATE_TIME AS created, UPDATE_TIME AS updated, TABLE_COLLATION AS table_collation, "
-                 "TABLE_COMMENT AS comment FROM information_schema.TABLES WHERE TABLE_SCHEMA = %s "
-                 "ORDER BY TABLE_NAME", (db,))
+                 "TABLE_COMMENT AS comment FROM information_schema.TABLES WHERE TABLE_SCHEMA = %s")
+
+
+def _tables(conn, db):
+    return _rows(conn, _TABLE_FIELDS + " ORDER BY TABLE_NAME", (db,))
 
 
 def _table_row(conn, db, table):
-    for row in _tables(conn, db):
+    # SLICE-ME02-10: one table, not the whole schema (the statistics of every table were read to find one).
+    for row in _rows(conn, _TABLE_FIELDS + " AND TABLE_NAME = %s", (db, table)):
         if _s(row["name"]) == table:
             return row
     raise AdminError("Tabelul «%s» nu există în baza «%s»." % (table, db))
@@ -106,13 +108,20 @@ def _columns(conn, db, table):
 
 
 def _primary_key(conn, db, table):
+    """The primary key columns in key order. SLICE-ME02-10: read from STATISTICS (schema and table both fixed, so MariaDB opens only
+    this table); the former join of TABLE_CONSTRAINTS with KEY_COLUMN_USAGE fixed the schema on one side only and took ~4 s."""
     return [_s(r["col"]) for r in _rows(
         conn,
-        "SELECT k.COLUMN_NAME AS col FROM information_schema.TABLE_CONSTRAINTS c "
-        "JOIN information_schema.KEY_COLUMN_USAGE k ON k.CONSTRAINT_SCHEMA = c.CONSTRAINT_SCHEMA "
-        "AND k.CONSTRAINT_NAME = c.CONSTRAINT_NAME AND k.TABLE_NAME = c.TABLE_NAME "
-        "WHERE c.TABLE_SCHEMA = %s AND c.TABLE_NAME = %s AND c.CONSTRAINT_TYPE = 'PRIMARY KEY' "
-        "ORDER BY k.ORDINAL_POSITION", (db, table))]
+        "SELECT COLUMN_NAME AS col FROM information_schema.STATISTICS "
+        "WHERE TABLE_SCHEMA = %s AND TABLE_NAME = %s AND INDEX_NAME = 'PRIMARY' ORDER BY SEQ_IN_INDEX", (db, table))]
+
+
+def _primary_key_of(indexes):
+    """The primary key columns out of the list `_indexes` already returned (no further query)."""
+    for idx in indexes:
+        if idx["name"] == "PRIMARY":
+            return list(idx["columns"])
+    return []
 
 
 def _foreign_keys(conn, db, table):
@@ -137,19 +146,36 @@ def _foreign_keys(conn, db, table):
     return list(out.values())
 
 
+def _referencing_schemas(conn, db):
+    """The schemas whose tables may hold a key that points INTO `db` (SLICE-ME02-10). Filtering on the referenced table only makes MariaDB
+    open the tables of EVERY schema (~3 s); fixing the schema of the referencing table keeps it to a few. From the real DDL of 22.09.2026 the
+    only keys across schemas go from a unit database to AVACONT_COMUN, so: a key into a unit table comes from that unit database (or COMUN, kept
+    as cheap insurance); a key into COMUN comes from the unit databases, which all follow the template AVACONT_SURSA: SLICE-ME02-12 reads that ONE
+    schema instead of the 27 unit databases (reading them all took ~6 s and raised the memory of MariaDB by ~0.7 GB). A cross-schema key of another
+    shape, or a unit database that has not caught up with the template, would not show here."""
+    schemas = [db]
+    if db.casefold() == COMMON_DB.casefold():
+        schemas.append(SOURCE_DB)
+    else:
+        schemas.append(COMMON_DB)
+    seen = set()
+    return [s for s in schemas if not (s.casefold() in seen or seen.add(s.casefold()))]
+
+
 def _referenced_by(conn, db, table):
     """The keys of OTHER tables that point at this one."""
     out = {}
-    for r in _rows(
-            conn,
-            "SELECT CONSTRAINT_SCHEMA AS from_db, CONSTRAINT_NAME AS name, TABLE_NAME AS from_table, COLUMN_NAME AS col, "
-            "REFERENCED_COLUMN_NAME AS ref_col FROM information_schema.KEY_COLUMN_USAGE "
-            "WHERE REFERENCED_TABLE_SCHEMA = %s AND REFERENCED_TABLE_NAME = %s "
-            "ORDER BY TABLE_NAME, CONSTRAINT_NAME, ORDINAL_POSITION", (db, table)):
-        key = (_s(r["from_db"]), _s(r["from_table"]), _s(r["name"]))
-        ref = out.setdefault(key, {"name": key[2], "from_db": key[0], "table": key[1], "columns": [], "ref_columns": []})
-        ref["columns"].append(_s(r["col"]))
-        ref["ref_columns"].append(_s(r["ref_col"]))
+    for schema in _referencing_schemas(conn, db):
+        for r in _rows(
+                conn,
+                "SELECT CONSTRAINT_SCHEMA AS from_db, CONSTRAINT_NAME AS name, TABLE_NAME AS from_table, COLUMN_NAME AS col, "
+                "REFERENCED_COLUMN_NAME AS ref_col FROM information_schema.KEY_COLUMN_USAGE "
+                "WHERE TABLE_SCHEMA = %s AND REFERENCED_TABLE_SCHEMA = %s AND REFERENCED_TABLE_NAME = %s "
+                "ORDER BY TABLE_NAME, CONSTRAINT_NAME, ORDINAL_POSITION", (schema, db, table)):
+            key = (_s(r["from_db"]), _s(r["from_table"]), _s(r["name"]))
+            ref = out.setdefault(key, {"name": key[2], "from_db": key[0], "table": key[1], "columns": [], "ref_columns": []})
+            ref["columns"].append(_s(r["col"]))
+            ref["ref_columns"].append(_s(r["ref_col"]))
     return list(out.values())
 
 
@@ -355,15 +381,59 @@ def cmd_db_table(args):
         row = _table_row(conn, db, args.table)
         table = _s(row["name"])
         columns = _columns(conn, db, table)
-        pk = _primary_key(conn, db, table)
+        indexes = _indexes(conn, db, table)
+        pk = _primary_key_of(indexes)     # SLICE-ME02-10: no separate query for the key
         info = {"name": table, "kind": _s(row["kind"]), "engine": _s(row["engine"]), "rows_est": _i(row["rows_est"]) or 0,
                 "data_bytes": _i(row["data_bytes"]) or 0, "index_bytes": _i(row["index_bytes"]) or 0,
                 "auto_increment": _i(row["auto_increment"]), "created": _iso(row["created"]), "updated": _iso(row["updated"]),
                 "collation": _s(row["table_collation"]), "comment": _s(row["comment"]) or ""}
         return {"db": db, "info": info, "columns": columns, "primary_key": pk,
-                "foreign_keys": _foreign_keys(conn, db, table), "referenced_by": _referenced_by(conn, db, table),
-                "indexes": _indexes(conn, db, table),
+                # SLICE-ME02-11: --no-keys = the client fills both from its catalog (db-keys), so no query on information_schema for them
+                "foreign_keys": [] if args.no_keys else _foreign_keys(conn, db, table),
+                "referenced_by": [] if args.no_keys else _referenced_by(conn, db, table),
+                "indexes": indexes,
                 "page": _page(conn, db, table, columns, pk, 0, limit, args.where_json, args.filter_json)}
+    finally:
+        if conn.is_connected():
+            conn.close()
+
+
+def cmd_db_keys(args):
+    """SLICE-ME02-11: the catalog of foreign keys the client keeps for one database: every key that starts in `--db` (with its update and
+    delete rules) and every key of the other schemas that may point into it (`_referencing_schemas`). One query per schema, once per session;
+    the client then answers «keys of this table» and «referenced by» for every table without asking the server again."""
+    conn = connect()
+    try:
+        db = _one_db(conn, args.db)
+        keys = []
+        for schema in _referencing_schemas(conn, db):
+            own = schema.casefold() == db.casefold()
+            sql = ("SELECT CONSTRAINT_NAME AS name, TABLE_NAME AS from_table, COLUMN_NAME AS col, REFERENCED_TABLE_SCHEMA AS ref_db, "
+                   "REFERENCED_TABLE_NAME AS ref_table, REFERENCED_COLUMN_NAME AS ref_col FROM information_schema.KEY_COLUMN_USAGE "
+                   "WHERE TABLE_SCHEMA = %s AND REFERENCED_TABLE_NAME IS NOT NULL")
+            params = [schema]
+            if not own:
+                sql += " AND REFERENCED_TABLE_SCHEMA = %s"
+                params.append(db)
+            sql += " ORDER BY TABLE_NAME, CONSTRAINT_NAME, ORDINAL_POSITION"
+            rules = {}
+            if own:
+                for r in _rows(conn, "SELECT CONSTRAINT_NAME AS name, TABLE_NAME AS from_table, UPDATE_RULE AS upd, DELETE_RULE AS del "
+                                     "FROM information_schema.REFERENTIAL_CONSTRAINTS WHERE CONSTRAINT_SCHEMA = %s", (schema,)):
+                    rules[(_s(r["from_table"]), _s(r["name"]))] = r
+            grouped = {}
+            for r in _rows(conn, sql, params):
+                key = (_s(r["from_table"]), _s(r["name"]))
+                fk = grouped.get(key)
+                if fk is None:
+                    rule = rules.get(key, {})
+                    fk = grouped[key] = {"from_db": schema, "from_table": key[0], "name": key[1], "columns": [],
+                                         "ref_db": _s(r["ref_db"]), "ref_table": _s(r["ref_table"]), "ref_columns": [],
+                                         "on_update": _s(rule.get("upd")), "on_delete": _s(rule.get("del"))}
+                fk["columns"].append(_s(r["col"]))
+                fk["ref_columns"].append(_s(r["ref_col"]))
+            keys.extend(grouped.values())
+        return {"db": db, "keys": keys}
     finally:
         if conn.is_connected():
             conn.close()
@@ -490,7 +560,12 @@ def register(sub):
     p.add_argument("--limit", type=int, default=DEFAULT_PAGE)
     p.add_argument("--where-json", default="")
     p.add_argument("--filter-json", default="")
+    p.add_argument("--no-keys", action="store_true")
     p.set_defaults(fn=cmd_db_table)
+
+    p = sub.add_parser("db-keys")
+    p.add_argument("--db", required=True)
+    p.set_defaults(fn=cmd_db_keys)
 
     p = sub.add_parser("db-rows")
     p.add_argument("--db", required=True)

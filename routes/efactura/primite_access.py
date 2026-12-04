@@ -334,16 +334,20 @@ def _operatii(context, id_primita, operatii, rezultat):
                                     "Clasificații (trebuie exact una); nu s-a preluat.")
                 continue
             id_clsf = found[0]
-        # The Access operation number goes in its own column (IdOperatieAccess); IdOperatie is the key of TZ_Oper (IdOper). When the operation is already
-        # migrated it is set now (an Access operation is unique by unit + number); otherwise 0, and the migration of the operations sets it.
+        # The Access operation number goes in its own column (IdOperatieAccess); IdOperatie is the key of TZ_Oper (IdOper), a foreign key (AV22-01): a link
+        # without its operation has no meaning and is not written. The operation is found by unit + number (an Access operation is unique by unit + number);
+        # when it is not found the whole message is refused with the reason (nothing is half written), so the operator sees which operation is missing.
         acces = _whole(op.get("IdOperatie"), 0)
-        id_oper = 0
-        if acces and unit and context["cu_oper_tz"]:
-            cursor.execute("SELECT o.IdOper FROM TZ_Oper o JOIN TZ_Documente d ON d.IdDocument = o.IdDocument JOIN TZ_NoteC n ON n.IdNota = d.IdNota "
-                           "JOIN TZ_Subunitati s ON s.IdSubunitate = n.IdSubunitate WHERE o.IdOperatieAccess = %s AND s.IdUnitateAccess = %s", (acces, unit))
-            gasite = cursor.fetchall()
-            if len(gasite) == 1:
-                id_oper = gasite[0]["IdOper"]
+        if not acces or not unit:
+            raise ValueError(f"operațiunea {id_op}: fără număr de operație sau fără unitate în Access, deci nu se poate găsi operația; nu se preia.")
+        if not context["cu_oper_tz"]:
+            raise ValueError(f"operațiunea {id_op}: operațiile contabile nu sunt migrate în această bază (lipsesc tabelele TZ_); migrați întâi operațiile.")
+        cursor.execute("SELECT o.IdOper FROM TZ_Oper o JOIN TZ_Documente d ON d.IdDocument = o.IdDocument JOIN TZ_NoteC n ON n.IdNota = d.IdNota "
+                       "JOIN TZ_Subunitati s ON s.IdSubunitate = n.IdSubunitate WHERE o.IdOperatieAccess = %s AND s.IdUnitateAccess = %s", (acces, unit))
+        gasite = cursor.fetchall()
+        if len(gasite) != 1:
+            raise ValueError(f"operațiunea {id_op}: operația Access {acces}, unitatea {unit} are {len(gasite)} potriviri în TZ_Oper (trebuie exact una); nu se preia.")
+        id_oper = gasite[0]["IdOper"]
         cursor.execute(
             "INSERT INTO EF_PrimiteOperatii (IdOperatiePrimita, IdPrimita, IdOperatie, IdOperatieAccess, IdClsf, IdUnitate, Sursa, Suma, DataAdaugare) "
             "VALUES (%s, %s, %s, %s, %s, %s, %s, %s, COALESCE(%s, NOW()))",

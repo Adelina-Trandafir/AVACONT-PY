@@ -15,6 +15,7 @@ The family, each file one job (all named NoteC_*):
     NoteC_contari_calcul       what the «Contari» page shows before the save, and what an invoice already has
     NoteC_contari_ajutatoare   the helpers of the «Contari»
     NoteC_salarii              what the save of a pay roll does to the operations booked on its rows (slice AV03-03)
+    NoteC_burse                the save of the scholarships (slice AV20-09); NoteC_burse_elimina takes beneficiaries out of their operations (AV20-10)
 This file only gathers their names: NoteC.X works for every X of the family.
 """
 from .NoteC_tranzactie import (  # noqa: F401
@@ -42,3 +43,7 @@ from .NoteC_facturi_plati import (  # noqa: F401
 from .NoteC_editor import (  # noqa: F401
     PARTI, TIPURI_EDITEZ, TIPURI_OPERATIE_MANUALA, MESAJE_ALEGERE, ETICHETE, CONFIRMARE_DOCUMENT, refuz, id_exact, text_exact, data_exacta, confirma_cerere, document, detalii, verifica_rol, citeste_linii, valori, scrie_linii, verifica_protectia, luna_noua_cerere, document_dublat, antet_document, jurnalul, clasificatia, raspuns, aplica_nota, salveaza_nota_manuala)
 from .NoteC_contari_ajutatoare import _clasificatii as clasificatii_cu_sabloane, _sabloane as sabloane_subunitatii  # noqa: F401,E402
+from .NoteC_burse import (  # noqa: F401,E402
+    salveaza_burse)
+from .NoteC_burse_elimina import (  # noqa: F401,E402
+    elimina_burse)

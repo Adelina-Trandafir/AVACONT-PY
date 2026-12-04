@@ -3,7 +3,8 @@ their operations (EF_PrimiteOperatii), so the accounting data can be migrated ag
 
 WRITES, IRREVERSIBLE. The targets are a fixed prefix (`TZ_`) plus ONE named EF_ table, and every target is checked against that rule again right before it is
 emptied. The structure stays; only rows go. Nothing else is touched: Parteneri, Clasificatii, FX_, AD_, VC_ and the other EF_ tables (the received invoices
-themselves, their lines and messages) stay. No table outside TZ_ has a foreign key into a TZ_ table, so nothing is left pointing at a deleted row.
+themselves, their lines and messages) stay. The only table outside TZ_ with a foreign key into a TZ_ table is EF_PrimiteOperatii (IdOperatie -> TZ_Oper, AV22-01) and it is
+emptied here too, so nothing is left pointing at a deleted row.
 The operator must type the database name as the confirmation (the command's typed value), checked here and not only in the client.
 """
 from routes.admin_cli.admin_common import AdminError, _exec, _journal, _q, _rows

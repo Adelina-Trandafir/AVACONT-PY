@@ -15,6 +15,7 @@ rotated copies are read besides the live file.
 """
 import os
 import re
+import time
 from datetime import datetime, timedelta
 from utils.clock import parse_access_time, utc_from_timestamp, utc_now
 
@@ -271,8 +272,9 @@ def file_info():
     return out
 
 
-def read_entries(file_key="", db="", gens=1, since=None):
-    """Entries in time order (oldest first). `since` is an ISO timestamp lower bound."""
+def read_entries(file_key="", db="", gens=1, since=None, min_mtime=None):
+    """Entries in time order (oldest first). `since` is an ISO timestamp lower bound. `min_mtime` (epoch seconds, SLICE-ME02-10):
+    a file last written before it cannot hold an entry that new, so it is not read at all."""
     entries = []
     unreadable = []
     for key, (label, path, backups, kind) in files().items():
@@ -282,6 +284,8 @@ def read_entries(file_key="", db="", gens=1, since=None):
             continue    # only on request: it is huge and 4xx would swamp the warning counts
         for gen_path in generations(path, backups, gens):
             if not os.path.isfile(gen_path):
+                continue
+            if min_mtime is not None and os.path.getmtime(gen_path) < min_mtime:
                 continue
             try:
                 parsed = _PARSERS[kind](label, gen_path)
@@ -296,7 +300,7 @@ def read_entries(file_key="", db="", gens=1, since=None):
 def level_counts(hours=24, gens=1):
     """{db casefolded: {"err", "warn"}} over the last `hours` hours, all files ('' = no database)."""
     cut = (utc_now() - timedelta(hours=hours)).strftime("%Y-%m-%dT%H:%M:%S")
-    entries, _bad = read_entries("", "", gens, since=cut)
+    entries, _bad = read_entries("", "", gens, since=cut, min_mtime=time.time() - hours * 3600 - 60)
     counts = {}
     for entry in entries:
         if _LEVELS.get(entry["level"], 1) < _LEVELS["WARNING"]:

@@ -13,7 +13,8 @@ Run from the project root (the log paths are relative to it):
 
 Commands (all read-only unless marked WRITE):
 
-    databases [--no-counts]            unit databases: size, accounts, schema state, errors last 24h
+    databases [--no-counts] [--no-stats]   unit databases: size, accounts, schema state, errors last 24h (--no-stats: without sizes and counts, at once)
+    databases-stats                    the sizes and the errors last 24h per unit database (what --no-stats leaves out)
     accounts [--db D]                  account <-> database links with their roles
     roles                              the roles with their operations
     grant  --un U --dc D --cod C       WRITE  give roles (C = code, a comma list, or @AD = every ADECHIT role)
@@ -47,7 +48,8 @@ Commands (all read-only unless marked WRITE):
     source-check --name N              the objects of query N against the real structure of AVACONT_SURSA
     source-dump                        the structure of AVACONT_SURSA as dump text (SHOW CREATE TABLE of every table)
     db-tables --db D                   the tables and views of one unit database (admin_dbview.py)
-    db-table --db D --table T          one table: columns, keys, indexes, references and the first page of rows
+    db-table --db D --table T [--no-keys]    one table: columns, keys, indexes, references and the first page of rows (--no-keys: the client has the keys from db-keys)
+    db-keys --db D                     the catalog of foreign keys of one database (those it has and those that point into it), kept by the client
     db-rows --db D --table T --offset O --limit N    a further page of rows
     db-cell --db D --table T --column C (--key-json J | --offset O)    the whole content of one cell (text or blob)
     db-distinct --db D --table T --column C [--where-json J] [--like S]    the values a column holds (pick list of the linked-table jump)
@@ -66,6 +68,10 @@ AvacontPush does (it streams its progress line by line).
 Nothing prints secrets. Identifiers coming from the command line are checked against the server
 before they reach SQL, and quoted.
 """
+import time as _boot_time
+
+_T0 = _boot_time.perf_counter()     # SLICE-ME02-09: start of this module, before the heavy imports below
+
 from utils.clock import configure_utc_process
 
 configure_utc_process()
@@ -101,6 +107,7 @@ from routes.admin_cli.admin_common import (
     AdminError, KNOWN_ROLES, _actor, _check_name, _exec, _iso, _journal,
     _q, _quiet_logger, _resolve_db, _rows, _unit_dbs,
 )
+from routes.schema_sync.schema_common import TIMING as SYNC_TIMING        # SLICE-ME02-09/10
 from routes.admin_cli.admin_rights import (
     cmd_accounts, cmd_roles, cmd_grant, cmd_revoke, cmd_acct_add,
     cmd_acct_role, cmd_acct_remove, cmd_privileges_sync,
@@ -124,6 +131,52 @@ def _pending_requests():
         return -1
 
 
+def _sizes(conn, listed):
+    """{db casefolded: tables, bytes, rows, last write} -- reads the statistics of every table of every unit database (seconds)."""
+    sizes = {}
+    if listed:
+        marks = ",".join(["%s"] * len(listed))
+        for r in _rows(conn,
+                       "SELECT TABLE_SCHEMA AS db, COUNT(*) AS tables_n, "
+                       "SUM(COALESCE(DATA_LENGTH,0)+COALESCE(INDEX_LENGTH,0)) AS bytes_n, "
+                       "SUM(COALESCE(TABLE_ROWS,0)) AS rows_n, MAX(UPDATE_TIME) AS last_write "
+                       "FROM information_schema.TABLES WHERE TABLE_SCHEMA IN (%s) AND TABLE_TYPE='BASE TABLE' "
+                       "GROUP BY TABLE_SCHEMA" % marks, [d["name"] for d in listed]):
+            sizes[r["db"].casefold()] = r
+    return sizes
+
+
+def _log_counts():
+    """The errors and warnings of the last 24 hours per database; the time it took goes to the TIMING line."""
+    started = time.perf_counter()
+    try:
+        return admin_logs.level_counts(24, 1)
+    finally:
+        SYNC_TIMING["logs_ms"] += (time.perf_counter() - started) * 1000.0
+
+
+def cmd_databases_stats(args):
+    """What `databases --no-stats` left out, per unit database: tables, rows, size, last write and the errors/warnings of 24 h."""
+    conn = connect()
+    try:
+        listed = [d for d in list_unit_databases(conn) if d["exists"]]
+        sizes = _sizes(conn, listed)
+        counts = _log_counts()
+        out = []
+        for d in listed:
+            key = d["name"].casefold()
+            size = sizes.get(key, {})
+            hits = counts.get(key, {})
+            out.append({
+                "db": d["name"], "tables": int(size.get("tables_n") or 0), "rows": int(size.get("rows_n") or 0),
+                "mb": round(float(size.get("bytes_n") or 0) / 1048576.0, 1), "last_write": _iso(size.get("last_write")),
+                "err24": int(hits.get("err", 0)), "warn24": int(hits.get("warn", 0)),
+            })
+        return {"stats": out, "errors_without_db": int(counts.get("", {}).get("err", 0))}
+    finally:
+        conn.close()
+
+
 def cmd_databases(args):
     conn = connect()
     try:
@@ -133,16 +186,9 @@ def cmd_databases(args):
             conn, "SELECT DC, NumeUnitate, CF FROM `%s`.`Unitati`" % COMMON_DB)}
         users = {r["DC"].casefold(): r["n"] for r in _rows(
             conn, "SELECT DC, COUNT(*) AS n FROM `%s`.`Unitati_Utilizatori` GROUP BY DC" % COMMON_DB)}
-        sizes = {}
-        if listed:
-            marks = ",".join(["%s"] * len(listed))
-            for r in _rows(conn,
-                           "SELECT TABLE_SCHEMA AS db, COUNT(*) AS tables_n, "
-                           "SUM(COALESCE(DATA_LENGTH,0)+COALESCE(INDEX_LENGTH,0)) AS bytes_n, "
-                           "SUM(COALESCE(TABLE_ROWS,0)) AS rows_n, MAX(UPDATE_TIME) AS last_write "
-                           "FROM information_schema.TABLES WHERE TABLE_SCHEMA IN (%s) AND TABLE_TYPE='BASE TABLE' "
-                           "GROUP BY TABLE_SCHEMA" % marks, [d["name"] for d in listed]):
-                sizes[r["db"].casefold()] = r
+        # SLICE-ME02-10: --no-stats leaves out what takes seconds (the sizes read the statistics of every table; the log counts read the log files):
+        # the list then comes back at once and the `databases-stats` verb brings those two parts afterwards.
+        sizes = {} if args.no_stats else _sizes(conn, listed)
         pending = {}
         try:
             for r in _rows(conn,
@@ -153,7 +199,7 @@ def cmd_databases(args):
                 pending[(r["target_db"] or "").casefold()] = r
         except mysql.connector.Error:
             pending = {}
-        counts = {} if args.no_counts else admin_logs.level_counts(24, 1)
+        counts = {} if (args.no_counts or args.no_stats) else _log_counts()
         out = []
         for key, d in sorted(names.items()):
             unit = units.get(key, {})
@@ -953,7 +999,10 @@ def _parser():
 
     p = sub.add_parser("databases")
     p.add_argument("--no-counts", action="store_true")
+    p.add_argument("--no-stats", action="store_true")
     p.set_defaults(fn=cmd_databases)
+    p = sub.add_parser("databases-stats")
+    p.set_defaults(fn=cmd_databases_stats)
 
     p = sub.add_parser("accounts")
     p.add_argument("--db", default="")
@@ -1103,7 +1152,33 @@ def _emit(payload):
     sys.stdout.buffer.flush()
 
 
+def _emit_timing(t_main):
+    """SLICE-ME02-09: one TIMING line on stderr, only when KBotAdmin asked for it with KBOT_ADMIN_TIMING=1 (stdout stays the one JSON)."""
+    if os.environ.get("KBOT_ADMIN_TIMING") != "1":
+        return
+    now = time.perf_counter()
+    sync_t = SYNC_TIMING
+    slowest = [{"ms": round(ms, 1), "sql": sql} for ms, sql in sync_t["slowest"]]
+    sys.stderr.write("TIMING " + json.dumps({
+        "import_ms": round((t_main - _T0) * 1000.0, 1),
+        "run_ms": round((now - t_main) * 1000.0, 1),
+        "total_ms": round((now - _T0) * 1000.0, 1),
+        "connect_ms": round(sync_t["connect_ms"], 1), "connects": sync_t["connects"],
+        "queries": sync_t["queries"], "query_ms": round(sync_t["query_ms"], 1), "logs_ms": round(sync_t["logs_ms"], 1),
+        "slowest": slowest,
+    }) + "\n")
+    sys.stderr.flush()
+
+
 def main(argv=None):
+    t_main = time.perf_counter()
+    try:
+        return _run(argv)
+    finally:
+        _emit_timing(t_main)
+
+
+def _run(argv=None):
     args = _parser().parse_args(argv)
     op = admin_ops.begin(args, COMMANDS)     # SLICE-JRN1-02: a command that writes gets its JRN_Operations row
     try:

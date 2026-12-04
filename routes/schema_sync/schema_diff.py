@@ -27,11 +27,13 @@ drops. Collation repair runs in BOTH -- it is a correctness fix, and
 leaving a mismatch in place makes later key creation fail.
 """
 
+import time
 from dataclasses import dataclass
 
 from .schema_common import (SOURCE_DB, SchemaSyncError, is_exempt_column,
                             priority_of, query)
 from .schema_introspect import read_schema
+from .schema_scope import resolve_scope, subset
 
 # Rules that never route through the diff.
 SYSTEM_SCHEMAS = {"information_schema", "performance_schema", "mysql", "sys"}
@@ -276,6 +278,12 @@ class SchemaDiff:
         # One record per key that cannot be built, with the offending
         # values spelled out. Read by schema_generate, written as JSON.
         self.blocks = []
+        # SLICE-ME21-01: what the data checks cost, so the log can say where
+        # the time of a target went. Measurement only; nothing reads them to decide.
+        self.fk_checks = 0            # keys checked against the data
+        self.fk_check_seconds = 0.0   # all of _validate_foreign_keys
+        self.orphan_seconds = 0.0     # only the COUNT(*) ... LEFT JOIN queries
+        self.slowest_orphan = None    # (seconds, table, column list) of the slowest one
 
     # -- helper ------------------------------------------------------
     def _emit(self, table, obj_name, obj_type, action, sql,
@@ -666,7 +674,16 @@ class SchemaDiff:
         """
         if self.conn is None:
             return
+        started = time.perf_counter()
+        try:
+            self._validate_planned_keys()
+        finally:
+            self.fk_check_seconds = time.perf_counter() - started
+
+    def _validate_planned_keys(self):
+        """The loop of _validate_foreign_keys, apart so the whole of it can be timed."""
         for (table, name), fk in sorted(self._fk_defs.items()):
+            self.fk_checks += 1
             try:
                 problem = self._fk_problem(table, fk)
             except Exception as exc:
@@ -884,7 +901,14 @@ class SchemaDiff:
         base = (f"FROM {q(self.db)}.{q(table)} c "
                 f"LEFT JOIN {q(ref_schema)}.{q(fk.ref_table)} p ON {on} "
                 f"WHERE {not_null} AND p.{q(fk.ref_columns[0])} IS NULL")
-        n = query(self.conn, f"SELECT COUNT(*) AS n {base}")[0]["n"]
+        started = time.perf_counter()
+        try:
+            n = query(self.conn, f"SELECT COUNT(*) AS n {base}")[0]["n"]
+        finally:
+            took = time.perf_counter() - started
+            self.orphan_seconds += took
+            if self.slowest_orphan is None or took > self.slowest_orphan[0]:
+                self.slowest_orphan = (took, table, ", ".join(fk.columns))
         if not n:
             return 0, []
         cols = ", ".join(f"c.{q(c)}" for c in fk.columns)
@@ -977,39 +1001,75 @@ def rename_cleanup(source, mode) -> list:
     return out
 
 
-def build_diff(conn, targets, mode, logger, blocks=None) -> list:
+def _timing_line(read_s, compare_s, diff) -> str:
+    """One line saying where a target's time went (SLICE-ME21-01, measurement only)."""
+    line = ("    timp: citire schemă %.1f s, comparare %.1f s, din care verificarea "
+            "datelor %.1f s pentru %d chei" % (read_s, compare_s,
+                                               diff.fk_check_seconds, diff.fk_checks))
+    if diff.slowest_orphan is not None and diff.slowest_orphan[0] >= 1.0:
+        took, table, columns = diff.slowest_orphan
+        line += " (cea mai lentă: `%s` (%s), %.1f s)" % (table, columns, took)
+    return line
+
+
+def build_diff(conn, targets, mode, logger, blocks=None, tables=None) -> list:
     """Compare every target against the source. Returns Statements in
     execution order.
 
     `blocks`, when given, collects one record per key that cannot be built
     -- the material for the JSON report of what has to be fixed by hand.
+
+    `tables` (SLICE-ME21-01), when given, limits the comparison to those
+    tables and the ones their keys tie them to (see schema_scope). None
+    compares everything, as it always did.
     """
     from .schema_common import server_version
 
+    began = time.perf_counter()
     is_mariadb, version = server_version(conn)
     logger.info("Server: %s (defaults ca %s).", version,
                 "expresii" if is_mariadb else "valori brute")
 
+    mark = time.perf_counter()
     source = read_schema(conn, SOURCE_DB, expr_defaults=is_mariadb)
-    logger.info("Sursa %s: %d tabele.", SOURCE_DB, len(source.tables))
+    logger.info("Sursa %s: %d tabele (citită în %.1f s).", SOURCE_DB,
+                len(source.tables), time.perf_counter() - mark)
+
+    scope = None
+    if tables:
+        scope = resolve_scope(source, tables)
+        # Everything below sees the source only through the scope; the
+        # rename cleanup too, so a rename: marker outside it is NOT stripped
+        # before the full sync has carried the rename to the targets.
+        source = subset(source, scope)
+        logger.info("Comparație limitată la %d tabele (cerute: %d, plus cele legate "
+                    "prin chei): %s", len(scope), len(tables), ", ".join(scope))
 
     statements = []
+    compared = 0
     for db in targets:
         if db in SYSTEM_SCHEMAS:
             raise ValueError(f"Schema de sistem ca țintă: {db}")
-        target = read_schema(conn, db, expr_defaults=is_mariadb)
+        mark = time.perf_counter()
+        target = read_schema(conn, db, expr_defaults=is_mariadb, only_tables=scope)
+        read_s = time.perf_counter() - mark
         if not target.exists:
             logger.warning("Baza `%s` nu există — ignorată.", db)
             continue
+        mark = time.perf_counter()
         diff = SchemaDiff(source, target, db, mode, logger, conn)
         produced = diff.run()
+        compare_s = time.perf_counter() - mark
+        compared += 1
         if produced:
             logger.info("  %s: %d instrucțiuni.", db, len(produced))
         else:
             logger.info("  %s: nicio diferență față de sursă.", db)
+        logger.info(_timing_line(read_s, compare_s, diff))
         statements.extend(produced)
         if blocks is not None:
             blocks.extend(diff.blocks)
+    logger.info("Comparația a durat %.1f s pe %d baze.", time.perf_counter() - began, compared)
 
     statements.extend(rename_cleanup(source, mode))
     statements.sort(key=lambda s: s.priority)

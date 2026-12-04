@@ -1,9 +1,10 @@
 """Shared SQL plumbing for the private KBotAdmin CLI. No schema changes."""
 import logging
 import re
+import time
 from datetime import datetime
 
-from routes.schema_sync.schema_common import COMMON_DB, FORBIDDEN_TARGETS, list_unit_databases
+from routes.schema_sync.schema_common import COMMON_DB, FORBIDDEN_TARGETS, list_unit_databases, record_query
 
 JOURNAL_ACTOR_DEFAULT = "scavatarsoft@gmail.com"
 
@@ -25,11 +26,13 @@ class AdminError(Exception):
 # ---------------------------------------------------------------------------
 def _rows(conn, sql, params=()):
     cur = conn.cursor(dictionary=True)
+    started = time.perf_counter()
     try:
         cur.execute(sql, params)
         return cur.fetchall()
     finally:
         cur.close()
+        record_query(sql, (time.perf_counter() - started) * 1000.0)   # SLICE-ME02-09/10: counted for the TIMING line
 
 
 def _exec(conn, sql, params=()):

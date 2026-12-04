@@ -60,3 +60,5 @@ from .introducere_date.salarii import documente_rute as salarii_documente  # noq
 # introducere_date/burse/  (slice AV20-06; the tables of sql/AV20_03_01_burse.sql; plan docs/PLANS/PLAN_AV_BURSE.md, step 2 of §9)
 #   burse.py -> GET /api/avacont/burse/context | banci | beneficiari, POST /api/avacont/burse/import  (TZ_Burse*)
 from .introducere_date.burse import burse  # noqa: E402,F401
+#   burse_salvare.py -> POST /api/avacont/burse/salveaza | elimina  (slices AV20-09, AV20-10; the writing is in operatii/NoteC_burse*.py)
+from .introducere_date.burse import burse_salvare  # noqa: E402,F401

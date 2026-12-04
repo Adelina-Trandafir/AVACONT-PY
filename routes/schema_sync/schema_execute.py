@@ -29,6 +29,7 @@ Usage:
 """
 
 import argparse
+import hashlib
 import os
 import shlex
 import shutil
@@ -154,6 +155,26 @@ def render_sql(rows: list) -> str:
         out.append(r["ddl_sql"])
     out.append("")
     return "\n".join(out)
+
+
+def plan_fingerprint(rows: list) -> str:
+    """A short fingerprint of a pending batch: what will run, in what order.
+
+    SLICE-ME21-01. The plan is shown (--view) and later executed exactly as
+    shown (--run-plan <fingerprint>): the run recomputes this from the rows
+    that are waiting and refuses when it differs, so what the operator
+    confirmed is what runs. The row ids are left out on purpose -- they change
+    whenever the same plan is generated again; the statements do not.
+    """
+    digest = hashlib.sha256()
+    for r in rows:
+        parts = (r["target_db"], r["table_name"], r["object_name"],
+                 r["object_type"], r["action_type"], r["ddl_sql"],
+                 str(int(bool(r["is_destructive"]))), str(r["priority"]))
+        digest.update("\x1f".join("" if p is None else str(p) for p in parts)
+                      .encode("utf-8"))
+        digest.update(b"\x1e")
+    return digest.hexdigest()[:16]
 
 
 # ---------------------------------------------------------------------

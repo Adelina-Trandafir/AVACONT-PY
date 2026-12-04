@@ -110,8 +110,12 @@ def write_blocks_report(blocks: list, logger) -> str:
     return path
 
 
-def generate(conn, targets, mode, logger, reset=True) -> list:
-    """Full generation pass. Returns the pending rows as stored."""
+def generate(conn, targets, mode, logger, reset=True, tables=None) -> list:
+    """Full generation pass. Returns the pending rows as stored.
+
+    `tables` (SLICE-ME21-01): limit the comparison to those tables and the
+    ones their keys tie them to; None compares everything.
+    """
     ensure_control_table(conn, logger)
 
     # The comparison runs BEFORE the old rows are cleared. Cleared first,
@@ -120,7 +124,7 @@ def generate(conn, targets, mode, logger, reset=True) -> list:
     # nothing at all to look at afterwards. Computing first keeps the old
     # rows until there is something to put in their place.
     blocks = []
-    statements = build_diff(conn, targets, mode, logger, blocks)
+    statements = build_diff(conn, targets, mode, logger, blocks, tables=tables)
 
     if reset:
         clear_pending(conn, logger)

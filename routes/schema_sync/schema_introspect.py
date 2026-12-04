@@ -134,16 +134,41 @@ class Schema:
     exists: bool = True
 
 
-def read_schema(conn, db_name: str, expr_defaults: bool) -> Schema:
-    """Load one schema. Base tables only -- views are out of scope."""
+def _only(column: str, only_tables) -> tuple:
+    """(SQL fragment, parameters) that keeps a query to the named tables.
+
+    SLICE-ME21-01: with only_tables=None the fragment is empty and the query
+    is exactly what it always was. With a list, information_schema opens only
+    those tables instead of every table of the schema -- the whole saving.
+    """
+    if only_tables is None:
+        return "", []
+    names = list(only_tables)
+    return " AND " + column + " IN (" + ",".join(["%s"] * len(names)) + ")", names
+
+
+def read_schema(conn, db_name: str, expr_defaults: bool, only_tables=None) -> Schema:
+    """Load one schema. Base tables only -- views are out of scope.
+
+    `only_tables` (SLICE-ME21-01): None = every table, as always; a collection
+    of names = only those tables (a name the schema does not have is simply
+    not found). An empty collection reads no table at all.
+    """
     schema = Schema(name=db_name)
 
+    if only_tables is not None and not list(only_tables):
+        schema.exists = query(conn,
+                              "SELECT COUNT(*) n FROM information_schema.SCHEMATA "
+                              "WHERE SCHEMA_NAME = %s", (db_name,))[0]["n"] > 0
+        return schema
+
+    cut, cut_params = _only("TABLE_NAME", only_tables)
     rows = [r for r in query(
         conn,
         "SELECT TABLE_NAME, ENGINE, TABLE_COLLATION, ROW_FORMAT "
         "FROM information_schema.TABLES "
-        "WHERE TABLE_SCHEMA = %s AND TABLE_TYPE = 'BASE TABLE'",
-        (db_name,))
+        "WHERE TABLE_SCHEMA = %s AND TABLE_TYPE = 'BASE TABLE'" + cut,
+        (db_name, *cut_params))
         if r["TABLE_NAME"] not in EXCLUDED_TABLES]
     if not rows:
         exists = query(conn,
@@ -167,8 +192,8 @@ def read_schema(conn, db_name: str, expr_defaults: bool) -> Schema:
                    "COLUMN_TYPE, DATA_TYPE, IS_NULLABLE, COLUMN_DEFAULT, "
                    "EXTRA, COLUMN_COMMENT, CHARACTER_SET_NAME, "
                    "COLLATION_NAME, GENERATION_EXPRESSION "
-                   "FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = %s",
-                   (db_name,)):
+                   "FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = %s" + cut,
+                   (db_name, *cut_params)):
         t = schema.tables.get(r["TABLE_NAME"])
         if t is None:
             continue                       # a view; skipped
@@ -191,8 +216,8 @@ def read_schema(conn, db_name: str, expr_defaults: bool) -> Schema:
     for r in query(conn,
                    "SELECT TABLE_NAME, INDEX_NAME, NON_UNIQUE, COLUMN_NAME, "
                    "SEQ_IN_INDEX FROM information_schema.STATISTICS "
-                   "WHERE TABLE_SCHEMA = %s ORDER BY TABLE_NAME, INDEX_NAME, "
-                   "SEQ_IN_INDEX", (db_name,)):
+                   "WHERE TABLE_SCHEMA = %s" + cut + " ORDER BY TABLE_NAME, INDEX_NAME, "
+                   "SEQ_IN_INDEX", (db_name, *cut_params)):
         t = schema.tables.get(r["TABLE_NAME"])
         if t is None:
             continue
@@ -203,6 +228,7 @@ def read_schema(conn, db_name: str, expr_defaults: bool) -> Schema:
             t.indexes[r["INDEX_NAME"]] = idx
         idx.columns.append(r["COLUMN_NAME"])
 
+    fk_cut, fk_cut_params = _only("k.TABLE_NAME", only_tables)
     fk_rows = query(conn,
                     "SELECT k.TABLE_NAME, k.CONSTRAINT_NAME, k.COLUMN_NAME, "
                     "k.ORDINAL_POSITION, k.REFERENCED_TABLE_SCHEMA, "
@@ -213,9 +239,9 @@ def read_schema(conn, db_name: str, expr_defaults: bool) -> Schema:
                     "  ON r.CONSTRAINT_SCHEMA = k.CONSTRAINT_SCHEMA "
                     " AND r.CONSTRAINT_NAME   = k.CONSTRAINT_NAME "
                     "WHERE k.TABLE_SCHEMA = %s "
-                    "AND k.REFERENCED_TABLE_NAME IS NOT NULL "
+                    "AND k.REFERENCED_TABLE_NAME IS NOT NULL" + fk_cut + " "
                     "ORDER BY k.TABLE_NAME, k.CONSTRAINT_NAME, "
-                    "k.ORDINAL_POSITION", (db_name,))
+                    "k.ORDINAL_POSITION", (db_name, *fk_cut_params))
     for r in fk_rows:
         t = schema.tables.get(r["TABLE_NAME"])
         if t is None:

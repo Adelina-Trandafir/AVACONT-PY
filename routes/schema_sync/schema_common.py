@@ -17,11 +17,24 @@ from utils.clock import UtcFormatter
 import os
 import re
 import sys
+import time
 from logging.handlers import RotatingFileHandler
 
 import mysql.connector
 
 from config import DB_CONFIG_NEW
+
+# SLICE-ME02-09/10: what the connections and the metadata queries of this process cost (read by admin_cli when KBOT_ADMIN_TIMING is set).
+TIMING = {"connect_ms": 0.0, "connects": 0, "queries": 0, "query_ms": 0.0, "slowest": [], "logs_ms": 0.0}
+
+
+def record_query(sql, spent_ms):
+    """Counts one metadata query (and keeps the three slowest) for the TIMING line."""
+    TIMING["queries"] += 1
+    TIMING["query_ms"] += spent_ms
+    TIMING["slowest"].append((spent_ms, " ".join(str(sql).split())[:70]))
+    TIMING["slowest"].sort(reverse=True)
+    del TIMING["slowest"][3:]
 
 # The unit registry. Source of the target list. Never itself a target.
 COMMON_DB = "AVACONT_COMUN"
@@ -213,12 +226,16 @@ def connect(database: str = None):
         cfg["database"] = database
     cfg.setdefault("charset", "utf8mb4")
     cfg["autocommit"] = True
+    started = time.perf_counter()
     try:
         conn = mysql.connector.connect(**{**cfg, "time_zone": "+00:00"})
     except mysql.connector.Error as exc:
         raise SchemaSyncError(
             f"Conectare eșuată la {cfg.get('host')}:{cfg.get('port')} — {exc}"
         ) from exc
+    finally:
+        TIMING["connect_ms"] += (time.perf_counter() - started) * 1000.0
+        TIMING["connects"] += 1
     if JOURNAL_SESSION:
         # SLICE-JRN1-02: a KBotAdmin command that writes ties the rows of the trg_jrn_ triggers to its operation.
         cur = conn.cursor()
@@ -237,11 +254,13 @@ JOURNAL_SESSION = {}
 def query(conn, sql: str, params=()) -> list:
     """Run a SELECT and return rows as dicts."""
     cur = conn.cursor(dictionary=True)
+    started = time.perf_counter()
     try:
         cur.execute(sql, params)
         return cur.fetchall()
     finally:
         cur.close()
+        record_query(sql, (time.perf_counter() - started) * 1000.0)
 
 
 def server_version(conn) -> tuple:
