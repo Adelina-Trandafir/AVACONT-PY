@@ -40,6 +40,7 @@ from routes.landing.vizite import vizite_bp  # slice 0110-09: POST /api/vizita (
 from routes.detalii.detalii import detalii_bp  # slice 0110-02: GET /detalii + POST /api/detalii
 from routes.pdf_inteligent.pdf_inteligent import pdf_inteligent_bp  # public article: GET /pdf-inteligent (Reader vs Pro, ALOP forms)
 from routes.portal.portal import portal_bp  # slice 0110-03: GET /portal + /api/portal/*
+from KbotMobil.routes import mobile_bp  # SLICE-MB01-01
 import routes.portal.date  # noqa: F401  slice 0110-06: registers /api/portal/date/* on portal_bp
 import routes.portal.certificat  # noqa: F401  slice 0110-04: registers /api/portal/certificat/* on portal_bp
 import routes.portal.certificat_admin  # noqa: F401  SLICE-WB02-01: Administrator's own certificate
@@ -119,6 +120,7 @@ app.register_blueprint(vizite_bp)  # slice 0110-09: POST /api/vizita
 app.register_blueprint(detalii_bp)  # slice 0110-02: the «Cere mai multe detalii» form
 app.register_blueprint(pdf_inteligent_bp)  # the «PDF Inteligent» article
 app.register_blueprint(portal_bp)  # slice 0110-03: web area of registered users (read-only)
+app.register_blueprint(mobile_bp)
 app.register_blueprint(logs_bp)  # slice 0089: GET /api/logs/server, /api/logs/timing
 app.register_blueprint(help_feedback_bp)  # slice 0000-21: POST /api/help/feedback
 app.register_blueprint(error_report_bp)  # slice 0112-04: POST /api/errors/report

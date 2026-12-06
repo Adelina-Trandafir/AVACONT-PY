@@ -1,0 +1,10 @@
+[Unit]
+Description=KBOT Mobil - livrare Web Push
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+WorkingDirectory=/root/AVACONT
+EnvironmentFile=/etc/kbot-mobil.env
+ExecStart=/root/AVACONT/.venv/bin/python -m KbotMobil.push_worker

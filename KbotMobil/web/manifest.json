@@ -1,0 +1,15 @@
+{
+  "id": "/kbot-mobil/",
+  "name": "KBOT Mobil – Documente de semnat",
+  "short_name": "KBOT Mobil",
+  "lang": "ro-RO",
+  "start_url": "/kbot-mobil/",
+  "scope": "/kbot-mobil/",
+  "display": "standalone",
+  "background_color": "#f0f5f4",
+  "theme_color": "#112d35",
+  "icons": [
+    {"src": "/kbot-mobil/icon-192.png", "sizes": "192x192", "type": "image/png"},
+    {"src": "/static/site/img/art/logo-512.png", "sizes": "512x512", "type": "image/png"}
+  ]
+}

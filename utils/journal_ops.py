@@ -58,13 +58,16 @@ def init_app(app):
 # Who, for the rows of the triggers
 # ---------------------------------------------------------------------------
 def _who():
-    """(user, database, machine) of the request, from the K-BOT session or the portal identity."""
+    """(user, database, machine) of the request, from an authenticated KBOT context."""
     session = getattr(g, "session", None)
     if session is not None:
         return session.username, session.db_name, (getattr(session, "pcname", "") or None)
     portal = getattr(g, "portal", None)
     if portal:
         return portal.get("email"), portal.get("db_name"), None
+    mobil = getattr(g, "mobil", None)
+    if mobil:
+        return mobil.get("cont"), None, None
     return None, None, None
 
 
@@ -105,6 +108,8 @@ def _scrub(value, key=""):
 
 
 def _body():
+    if request.path.startswith("/api/kbot-mobil/"):
+        return "[corp omis: autentificare sau abonament mobil]"
     if _NO_BODY.search(request.path):
         return "[corp omis: autentificare]"
     if request.mimetype == "multipart/form-data":

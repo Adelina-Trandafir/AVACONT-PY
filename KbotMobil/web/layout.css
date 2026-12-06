@@ -1,0 +1,103 @@
+:root {
+  color-scheme: light;
+  --cerneala: #112d35;
+  --secundar: #465e65;
+  --fundal: #f0f5f4;
+  --card: #fff;
+  --linie: #cbd9d7;
+  --actiune: #076153;
+  --accent-pal: #e6f4f0;
+  --eroare: #8c241b;
+  font-family: system-ui, -apple-system, sans-serif;
+  background: var(--fundal);
+  color: var(--cerneala);
+}
+
+* { box-sizing: border-box; }
+body { margin: 0; }
+[hidden] { display: none !important; }
+p { margin: 0; }
+
+.top {
+  background: var(--cerneala);
+  color: #fff;
+  padding: env(safe-area-inset-top) max(1.25rem, env(safe-area-inset-right)) 0 max(1.25rem, env(safe-area-inset-left));
+}
+
+.top-inner {
+  max-width: 39rem;
+  margin: auto;
+  min-height: 4.25rem;
+  display: flex;
+  gap: .75rem;
+  align-items: center;
+  font-size: 1.125rem;
+  font-weight: 700;
+}
+
+main {
+  width: min(100%, 41.5rem);
+  margin: auto;
+  padding: 1.75rem max(1.25rem, env(safe-area-inset-right)) max(2rem, env(safe-area-inset-bottom)) max(1.25rem, env(safe-area-inset-left));
+}
+
+h1 {
+  margin: 0 0 .75rem;
+  font-size: clamp(1.75rem, 6vw, 2.4rem);
+  letter-spacing: -.035em;
+  line-height: 1.12;
+}
+
+.panou {
+  background: var(--card);
+  border: 1px solid var(--linie);
+  border-radius: .9rem;
+  padding: 1.125rem;
+}
+
+form { display: grid; gap: .625rem; }
+form label { font-weight: 600; }
+
+form input {
+  width: 100%;
+  min-height: 2.9rem;
+  padding: .6rem .75rem;
+  border: 1px solid #879e9a;
+  border-radius: .5rem;
+  background: var(--card);
+  color: var(--cerneala);
+  font: inherit;
+}
+
+form input + label { margin-top: .35rem; }
+form input + button { margin-top: .45rem; }
+.acces-biometric { width: 100%; margin-top: .625rem; }
+#formular-parola[hidden] + .acces-biometric { display: none; }
+
+button {
+  min-height: 2.75rem;
+  padding: .6rem .75rem;
+  border: 1px solid transparent;
+  border-radius: .5rem;
+  font: inherit;
+  font-weight: 650;
+  cursor: pointer;
+}
+
+button:disabled, input:disabled { opacity: .6; cursor: default; }
+.principal { background: var(--actiune); color: #fff; }
+.secundar { background: var(--accent-pal); color: var(--cerneala); }
+:focus-visible { outline: 3px solid #147f71; outline-offset: 3px; }
+.status { color: var(--secundar); line-height: 1.45; }
+.instalare { margin-bottom: .85rem; }
+.instalare .status:not(:empty) { margin-top: .5rem; }
+main > .status:not(:empty), .eroare { margin-bottom: .85rem; }
+
+.eroare, .avertizare {
+  border-radius: .5rem;
+  padding: .7rem .8rem;
+  line-height: 1.35;
+}
+
+.eroare { color: var(--eroare); background: #fff0ed; }
+.avertizare { color: #624617; background: #fff4d8; margin-bottom: .75rem; }

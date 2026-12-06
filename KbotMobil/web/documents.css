@@ -1,0 +1,38 @@
+.lista-antet {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: center;
+  gap: .5rem;
+  margin-bottom: .75rem;
+  color: var(--secundar);
+}
+
+.documente { margin: 0; padding: 0; display: grid; gap: .65rem; list-style: none; }
+
+.documente li {
+  background: var(--card);
+  border: 1px solid var(--linie);
+  border-radius: .75rem;
+  padding: .9rem 1rem;
+  overflow-wrap: anywhere;
+}
+
+.documente h2 { font-size: 1.05rem; line-height: 1.3; margin: 0 0 .3rem; }
+.documente p { color: var(--secundar); font-size: .92rem; line-height: 1.45; }
+.documente p + p { margin-top: .2rem; }
+.setari { margin-top: 1rem; }
+.setari summary { cursor: pointer; font-weight: 650; min-height: 1.6rem; }
+.cont { margin: .55rem 0 .75rem; color: var(--secundar); overflow-wrap: anywhere; }
+
+.setare-notificari {
+  display: flex;
+  align-items: center;
+  gap: .75rem;
+  min-height: 2.75rem;
+  margin-top: .35rem;
+}
+
+.setare-notificari label { flex: 1; cursor: pointer; }
+.setare-notificari input { width: 1.4rem; height: 1.4rem; accent-color: var(--actiune); }
+.setari > .status { font-size: .9rem; margin-bottom: .85rem; }

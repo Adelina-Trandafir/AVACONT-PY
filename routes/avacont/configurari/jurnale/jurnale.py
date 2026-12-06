@@ -12,8 +12,8 @@ the CODE its primary key). The column TZ_Jurnale.SursaSector is no longer read o
     POST /api/avacont/jurnale
         { "randuri": [ { "idjurnal": n | null, "cod", "denumire" } ], "sterse": [ idjurnal, ... ] }
         -> 200 { "randuri": n }.  ONE transaction: the journals in "sterse" are deleted, then every row is updated (idjurnal given) or inserted
-        (idjurnal null). The code is trimmed and written in capitals; it is 1 to 10 of A-Z, 0-9, _ and unique. A journal that is not in the list and not
-        in "sterse" is left alone.
+        (idjurnal null). The code is trimmed and written in capitals; it is 1 to 10 of A-Z, 0-9, _ and space (slice ME10-01: Access codes hold spaces) and
+        unique. A journal that is not in the list and not in "sterse" is left alone.
         400 for an invalid row, 409 for a code that already exists or a journal that is used and cannot be deleted.
 
 A journal that is used (a note, a template) is protected by the RESTRICT foreign keys of those tables. A change of code is allowed: the other tables point
@@ -34,7 +34,7 @@ from ...common import json_utf8, rollback
 
 logger = logging.getLogger(__name__)
 
-_COD = re.compile(r"^[A-Z0-9_]{1,10}$")
+_COD = re.compile(r"^[A-Z0-9_ ]{1,10}$")
 
 
 @avacont_bp.route("/api/avacont/jurnale", methods=["GET"])
@@ -79,7 +79,7 @@ def _valideaza(corp: dict):
         denumire = str(r.get("denumire") or "").strip()
         if not _COD.match(cod):
             return None, None, (f"Jurnalul, rândul {i}: codul trebuie să aibă de la 1 la 10 caractere, "
-                                "doar litere, cifre și _.")
+                                "doar litere, cifre, _ și spațiu.")
         if len(denumire) > 255:
             return None, None, f"Jurnalul {cod}: denumirea este prea lungă."
         if cod in chei:

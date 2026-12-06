@@ -115,6 +115,7 @@ from utils.database import get_kbot_connection, get_kbot_comun_connection
 from . import forexe_bp, partner_links
 from .budget_on_day import BudgetByDay
 from .ddf_flux_core import rol_pentru_revizie_noua
+from KbotMobil.authors import inregistreaza_autorul
 from .ddf_parteneri import ParteneriInvalizi, citeste_parteneri, sincronizeaza_parteneri
 from .ddf_program import program_pentru_angajament
 from .ddf_stare import STAGE_NOT_SENT, are_stare_trimitere
@@ -2135,6 +2136,7 @@ def _scrie_graf(cursor, sarcina: dict, token: str) -> dict:
     # document's compartment names, the one that generates the document and signs section A. A compartment with no role stops the
     # save with a message naming it; a unit without the flow (sql/0124 not carried there) saves the old way.
     if rev_noua and not revizie.get("incarcat") and not revizie.get("preluat"):
+        inregistreaza_autorul(cursor, g.session, idrev)
         in_flux, rol_a = rol_pentru_revizie_noua(cursor, g.session.db_name, _txt(antet.get("comp")))
         if in_flux:
             if not rol_a:

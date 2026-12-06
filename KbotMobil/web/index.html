@@ -1,0 +1,69 @@
+<!doctype html>
+<html lang="ro">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#112d35">
+  <title>Documente de semnat · KBOT</title>
+  <link rel="manifest" href="/kbot-mobil/manifest.webmanifest">
+  <link rel="apple-touch-icon" href="/kbot-mobil/icon-192.png">
+  <link rel="icon" href="/static/site/img/art/logo-64.png">
+  <link rel="stylesheet" href="/kbot-mobil/app.css">
+  <script type="module" src="/kbot-mobil/app.js"></script>
+</head>
+<body>
+  <header class="top">
+    <div class="top-inner">
+      <img src="/static/site/img/art/logo-64.png" width="40" height="40" alt="">
+      <span>KBOT Mobil</span>
+    </div>
+  </header>
+  <main>
+    <h1>Documente de semnat</h1>
+    <p id="status" class="status" role="status" aria-live="polite">Se deschide aplicația…</p>
+    <p id="eroare" class="eroare" role="alert" hidden></p>
+
+    <section id="autentificare" class="panou" hidden>
+      <form id="formular-parola">
+        <label for="email">Adresa de e-mail KBOT</label>
+        <input id="email" name="email" type="email" autocomplete="username" autocapitalize="none" required maxlength="254">
+        <label for="parola">Parolă</label>
+        <input id="parola" name="parola" type="password" autocomplete="current-password" required>
+        <button type="submit" class="principal">Intră cu parola KBOT</button>
+      </form>
+      <button id="intra-cu-cheie" type="button" class="secundar acces-biometric" hidden>Intră cu amprentă sau Face ID</button>
+      <form id="formular-cod" hidden>
+        <p id="destinatie-cod"></p>
+        <label for="cod">Codul din e-mail</label>
+        <input id="cod" name="cod" type="text" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9]{6}" maxlength="6" required>
+        <button type="submit" class="principal">Autentifică-te</button>
+        <button id="inapoi" type="button" class="secundar">Înapoi la parolă</button>
+      </form>
+    </section>
+
+    <section id="informatie" hidden>
+      <div id="instalare" class="instalare" hidden>
+        <button id="instaleaza" type="button" class="principal">Instalează KBOT Mobil</button>
+        <p id="instalare-info" class="status" role="status"></p>
+      </div>
+      <div class="lista-antet">
+        <p id="numar-documente" aria-live="polite"></p>
+        <button id="reincarca" type="button" class="secundar">Reîmprospătează</button>
+      </div>
+      <p id="unitati-necitite" class="avertizare" hidden></p>
+      <ul id="lista" class="documente" aria-label="Documentele de semnat"></ul>
+      <details class="panou setari" id="setari">
+        <summary>Cont și notificări</summary>
+        <p id="cont" class="cont"></p>
+        <button id="creeaza-cheie" type="button" class="secundar" hidden>Activează accesul cu amprentă sau Face ID</button>
+        <div class="setare-notificari">
+          <label for="notificari">Primește notificări pe acest telefon</label>
+          <input id="notificari" type="checkbox" aria-describedby="notificari-info" disabled>
+        </div>
+        <p id="notificari-info" class="status" role="status"></p>
+        <button id="iesire" type="button" class="secundar">Deconectează-te</button>
+      </details>
+    </section>
+  </main>
+</body>
+</html>
