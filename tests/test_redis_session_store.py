@@ -2,9 +2,8 @@
 # (an in-process Redis fake) so the Redis code path is genuinely covered without a
 # live server:  python -m pytest tests/test_redis_session_store.py
 #
-# In-app idle/absolute expiry is driven by monkeypatching time.time (same technique
-# as test_session_store.py); the fake key persists because its native TTL is set to
-# the absolute-cap seconds in real time, far longer than a test takes.
+# In-app expiry is driven by an injected logical clock; the fake key persists because
+# its native TTL (idle window + grace) is counted in real time, far longer than a test.
 import sys
 import types
 
@@ -114,13 +113,25 @@ def test_active_use_slides_idle_window():
     assert store.validate_and_touch(token) is not None
 
 
-def test_absolute_cap_expires_even_under_use():
+def test_session_in_use_has_no_cap_from_login():
+    clock = _Clock(1_000_000.0)
+    store, client = _store(clock)
+    token, _ = _create(store)
+    for _k in range(20):                             # a request every 25 min, > 8 hours
+        clock.t += 25 * 60
+        assert store.validate_and_touch(token) is not None
+    # The native TTL follows the idle window, not the moment of login.
+    ttl = client.ttl(PREFIX + token)
+    assert session_store._TTL_SECONDS < ttl <= session_store._TTL_SECONDS + session_store._REDIS_GRACE_SECONDS
+
+
+def test_password_change_session_stays_capped():
     clock = _Clock(1_000_000.0)
     store, _ = _store(clock)
-    token, _ = _create(store)
-    clock.t += 15 * 60
+    token, _ = _create(store, scope=session_store.SCOPE_PASSWORD_CHANGE)
+    clock.t += 9 * 60
     assert store.validate_and_touch(token) is not None
-    clock.t = 1_000_000.0 + session_store._ABS_TTL_SECONDS + 1
+    clock.t = 1_000_000.0 + session_store.PASSWORD_CHANGE_TTL_SECONDS + 1
     v = store.validate_and_touch_ex(token)
     assert v.session is None and v.reason == "EXPIRED_ABSOLUTE"
 

@@ -540,6 +540,12 @@ def _c_receptii_lanturi(conn, db):
     return check(conn, db, _block)
 
 
+def _c_rezervari_de_la_zero(conn, db):
+    """Read only: reservations that start from 0 although the indicator already had a value (routes/admin_cli/rezervari_de_la_zero.py)."""
+    from routes.admin_cli.rezervari_de_la_zero import check
+    return check(conn, db, _block)
+
+
 def _c_clasificatii_dubluri(conn, db):
     """Read only: duplicate Clasificatii rows and which of them nothing points to (routes/admin_cli/clasificatii_dubluri.py)."""
     from routes.admin_cli.clasificatii_dubluri import check
@@ -660,7 +666,9 @@ COMMANDS = {
                                 "ramas), ca ordonantarile sa se listeze din nou, nu sa se genereze din nou. SCRIE in baza aleasa, intr-o singura tranzactie, "
                                 "cu Jurnal. Refuza tot ce nu e clar. Se porneste din butonul «Repara receptiile» de dupa verificare.",
                                 True, _c_receptii_lanturi_repara),
-    "clasificatii_dubluri": ("Clasificatii dublate", "Randurile din Clasificatii repetate (aceeasi unitate si acelasi cod Capitol.Subcapitol.Articol.Alineat), "
+    "rezervari_de_la_zero": ("Rezervari pornite de la 0", "Rezervarile cu valoare anterioara 0 desi indicatorul avea deja o rezervare cu valoare, "
+                             "cu marirea scrisa si cea corecta. Doar citire; merge si pe toate bazele.", False, _c_rezervari_de_la_zero),
+    "clasificatii_dubluri":("Clasificatii dublate", "Randurile din Clasificatii repetate (aceeasi unitate si acelasi cod Capitol.Subcapitol.Articol.Alineat), "
                              "cu ce le leaga de alte tabele. Doar citire; merge si pe toate bazele.", False, _c_clasificatii_dubluri),
     "clasificatii_dubluri_repara": ("Repara clasificatii dublate", "Sterge dublurile din Clasificatii pe care nu le tine nicio alta tabela "
                                     "(un grup fara niciun rand legat pastreaza unul). Cele legate nu se ating. SCRIE in baza aleasa, intr-o singura "

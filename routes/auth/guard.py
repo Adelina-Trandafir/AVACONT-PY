@@ -152,7 +152,7 @@ def require_session(fn):
 
 def require_session_no_touch(fn):
     """Like require_session, but does NOT slide the idle window (SLICE-CHAT-08): for a poll that
-    must never keep an otherwise idle session alive. The absolute cap and revocation still apply."""
+    must never keep an otherwise idle session alive. Revocation still applies (and the cap of a password_change session)."""
     @wraps(fn)
     def wrapper(*args, **kwargs):
         return _resolve(fn, args, kwargs, touch=False)

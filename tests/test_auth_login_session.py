@@ -193,16 +193,16 @@ def test_reason_expired_idle(app, monkeypatch):
     assert r.get_json()["reason"] == "EXPIRED_IDLE"
 
 
-def test_reason_expired_absolute(app, monkeypatch):
+def test_session_in_use_outlives_thirty_minutes(app, monkeypatch):
     flask_app, store = app
     token = _login(flask_app.test_client()).get_json()["Token"]
     real = time.time()
-    # Keep touching inside the idle window, but blow past the absolute cap.
-    monkeypatch.setattr(time, "time", lambda: real + session_store._ABS_TTL_SECONDS + 1)
-    r = flask_app.test_client().get(f"/api/auth/periods?db_name={DB_NAME}",
-                                    headers={"Authorization": f"Bearer {token}"})
-    assert r.status_code == 401
-    assert r.get_json()["reason"] == "EXPIRED_ABSOLUTE"
+    # A request every 25 minutes: still signed in well past 30 minutes from login.
+    for k_minutes in (25, 50, 75):
+        monkeypatch.setattr(time, "time", lambda: real + k_minutes * 60)
+        r = flask_app.test_client().get(f"/api/auth/periods?db_name={DB_NAME}",
+                                        headers={"Authorization": f"Bearer {token}"})
+        assert r.status_code == 200
 
 
 def test_reason_context_mismatch(app):

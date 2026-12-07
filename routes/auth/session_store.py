@@ -33,8 +33,12 @@ from dataclasses import dataclass
 
 logger = logging.getLogger(__name__)
 
-_TTL_SECONDS = 20 * 60        # fereastra glisanta de inactivitate
-_ABS_TTL_SECONDS = 30 * 60    # plafon absolut de la emitere (R6) — re-auth fortat
+# Slice 0097-16: a session dies only after this long WITHOUT a request. There is no cap
+# counted from login for a normal session (only the password_change one has a cap).
+_TTL_SECONDS = 30 * 60        # fereastra glisanta de inactivitate
+# How much longer than the session the Redis key lives, so an expiry is still reported
+# as EXPIRED_* by the app instead of turning into TOKEN_UNKNOWN when Redis reaps it.
+_REDIS_GRACE_SECONDS = 10 * 60
 _TOKEN_NBYTES = 32            # token opac de 256 biti (CSPRNG)
 
 # ---------------------------------------------------------------------------
@@ -47,7 +51,7 @@ REASON_TOKEN_ABSENT = "TOKEN_ABSENT"          # fara antet Authorization
 REASON_TOKEN_MALFORMED = "TOKEN_MALFORMED"    # antet prezent, dar nu "Bearer <token>"
 REASON_TOKEN_UNKNOWN = "TOKEN_UNKNOWN"        # token inexistent in store
 REASON_EXPIRED_IDLE = "EXPIRED_IDLE"          # fereastra de inactivitate depasita
-REASON_EXPIRED_ABSOLUTE = "EXPIRED_ABSOLUTE"  # plafonul absolut de la emitere depasit
+REASON_EXPIRED_ABSOLUTE = "EXPIRED_ABSOLUTE"  # cap from login passed (password_change only)
 REASON_CONTEXT_MISMATCH = "CONTEXT_MISMATCH"  # token viu, dar pe alt context (ex. alt db_name)
 REASON_PASSWORD_CHANGE_REQUIRED = "PASSWORD_CHANGE_REQUIRED"  # sesiune restransa: doar schimbarea parolei
 REASON_SESSION_REVOKED = "SESSION_REVOKED"    # AuthVersion al contului a crescut dupa emiterea tokenului
@@ -72,7 +76,7 @@ class Session:
     last_seen: float = 0.0
     scope: str = SCOPE_FULL
     auth_version: int = 0   # AuthVersion al contului la emitere (0 = necunoscut)
-    abs_ttl: float = _ABS_TTL_SECONDS   # plafonul absolut al ACESTEI sesiuni (scurt pentru password_change)
+    abs_ttl: float = None   # cap counted from login; None = no cap (only password_change has one)
 
 
 # Rezultatul unei validari, cu destul context pentru un log de 401 lamuritor
@@ -84,6 +88,17 @@ class Validation:
     issued_at: float = None
     last_seen: float = None
     now: float = None
+
+
+def _past_cap(s, now):
+    return s.abs_ttl is not None and now >= s.issued_at + s.abs_ttl
+
+
+def _slid_expiry(s, now):
+    """The idle window counted from `now`, cut at the session's cap when it has one."""
+    if s.abs_ttl is None:
+        return now + _TTL_SECONDS
+    return min(now + _TTL_SECONDS, s.issued_at + s.abs_ttl)
 
 
 class SessionStore:
@@ -100,13 +115,11 @@ class SessionStore:
         now = time.time()
         s = Session(username=username, password=password,
                     id_unitate=id_unitate, db_name=db_name, ctx=ctx,
-                    issued_at=now,
-                    expires_at=min(now + _TTL_SECONDS, now + _ABS_TTL_SECONDS),
+                    issued_at=now, expires_at=now,
                     pcname=pcname, last_seen=now,
-                    scope=scope, auth_version=auth_version)
-        if scope == SCOPE_PASSWORD_CHANGE:
-            s.abs_ttl = PASSWORD_CHANGE_TTL_SECONDS
-            s.expires_at = now + s.abs_ttl
+                    scope=scope, auth_version=auth_version,
+                    abs_ttl=PASSWORD_CHANGE_TTL_SECONDS if scope == SCOPE_PASSWORD_CHANGE else None)
+        s.expires_at = _slid_expiry(s, now)
         with self._lock:
             self._by_token[token] = s
         return token, s
@@ -121,8 +134,8 @@ class SessionStore:
             s = self._by_token.get(token)
             if s is None:
                 return Validation(reason=REASON_TOKEN_UNKNOWN, now=now)
-            # Plafonul absolut are prioritate (chiar sub folosire continua).
-            if now >= s.issued_at + s.abs_ttl:
+            # The cap, where there is one, wins even under continuous use.
+            if _past_cap(s, now):
                 del self._by_token[token]
                 return Validation(reason=REASON_EXPIRED_ABSOLUTE,
                                   issued_at=s.issued_at, last_seen=s.last_seen, now=now)
@@ -130,10 +143,10 @@ class SessionStore:
                 del self._by_token[token]
                 return Validation(reason=REASON_EXPIRED_IDLE,
                                   issued_at=s.issued_at, last_seen=s.last_seen, now=now)
-            # Fereastra glisanta, dar niciodata dincolo de plafonul absolut.
+            # Sliding window, restarted by this request.
             # touch=False (sondajul chatului, SLICE-CHAT-08): verifica, dar nu prelungeste sesiunea.
             if touch:
-                s.expires_at = min(now + _TTL_SECONDS, s.issued_at + s.abs_ttl)
+                s.expires_at = _slid_expiry(s, now)
                 s.last_seen = now
             return Validation(session=s, reason=REASON_OK,
                               issued_at=s.issued_at, last_seen=s.last_seen, now=now)
@@ -160,7 +173,7 @@ class SessionStore:
         now = time.time()
         with self._lock:
             dead = [t for t, s in self._by_token.items()
-                    if s.expires_at <= now or now >= s.issued_at + s.abs_ttl]
+                    if s.expires_at <= now or _past_cap(s, now)]
             for t in dead:
                 del self._by_token[t]
 
@@ -199,10 +212,10 @@ class RedisSessionStore:
     Namespacing: fiecare cheie e `<prefix><token>` intr-un DB Redis dedicat, deci
     K-BOT nu poate atinge cheile altui proiect de pe acelasi server.
 
-    Expirare: idle (fereastra glisanta) si plafonul absolut sunt aplicate IN-APP,
+    Expirare: idle (fereastra glisanta) si, unde exista, plafonul sunt aplicate IN-APP,
     din issued_at/expires_at pastrate in blob, ca sub SessionStore — asa motivul
-    (EXPIRED_IDLE vs EXPIRED_ABSOLUTE) ramane exact. TTL-ul nativ Redis e setat pe
-    timpul ramas pana la plafonul absolut, ca backstop care matura cheia oricum.
+    (EXPIRED_IDLE vs EXPIRED_ABSOLUTE) ramane exact. TTL-ul nativ Redis e setat putin
+    peste expirarea sesiunii (_REDIS_GRACE_SECONDS), ca backstop care matura cheia.
     """
 
     def __init__(self, client, key_prefix="kbot:sess:", clock=time.time):
@@ -232,16 +245,19 @@ class RedisSessionStore:
                scope=SCOPE_FULL, auth_version=0):
         token = secrets.token_urlsafe(_TOKEN_NBYTES)
         now = self._now()
-        abs_ttl = PASSWORD_CHANGE_TTL_SECONDS if scope == SCOPE_PASSWORD_CHANGE else _ABS_TTL_SECONDS
-        expires_at = min(now + _TTL_SECONDS, now + abs_ttl)
         s = Session(username=username, password=password,
                     id_unitate=id_unitate, db_name=db_name, ctx=ctx,
-                    issued_at=now, expires_at=expires_at,
+                    issued_at=now, expires_at=now,
                     pcname=pcname, last_seen=now,
-                    scope=scope, auth_version=auth_version, abs_ttl=abs_ttl)
-        ttl = max(1, int(abs_ttl))
-        self._r.set(self._key(token), self._blob(s), ex=ttl)
+                    scope=scope, auth_version=auth_version,
+                    abs_ttl=PASSWORD_CHANGE_TTL_SECONDS if scope == SCOPE_PASSWORD_CHANGE else None)
+        s.expires_at = _slid_expiry(s, now)
+        self._save(token, s, now)
         return token, s
+
+    def _save(self, token, s, now):
+        ttl = max(1, int(s.expires_at - now) + _REDIS_GRACE_SECONDS)
+        self._r.set(self._key(token), self._blob(s), ex=ttl)
 
     def _load(self, token):
         raw = self._r.get(self._key(token))
@@ -254,7 +270,7 @@ class RedisSessionStore:
                        expires_at=d["expires_at"], pcname=d.get("pcname", ""),
                        last_seen=d.get("last_seen", d["issued_at"]),
                        scope=d.get("scope", SCOPE_FULL), auth_version=d.get("auth_version", 0),
-                       abs_ttl=d.get("abs_ttl", _ABS_TTL_SECONDS))
+                       abs_ttl=d.get("abs_ttl"))
 
     def validate_and_touch_ex(self, token, touch=True) -> Validation:
         now = self._now()
@@ -265,7 +281,7 @@ class RedisSessionStore:
             # Redis a maturat cheia (idle/absolut) SAU tokenul e necunoscut — sub Redis
             # cele doua nu se pot distinge dupa reap; raportam TOKEN_UNKNOWN.
             return Validation(reason=REASON_TOKEN_UNKNOWN, now=now)
-        if now >= s.issued_at + s.abs_ttl:
+        if _past_cap(s, now):
             self._r.delete(self._key(token))
             return Validation(reason=REASON_EXPIRED_ABSOLUTE,
                               issued_at=s.issued_at, last_seen=s.last_seen, now=now)
@@ -273,13 +289,12 @@ class RedisSessionStore:
             self._r.delete(self._key(token))
             return Validation(reason=REASON_EXPIRED_IDLE,
                               issued_at=s.issued_at, last_seen=s.last_seen, now=now)
-        # Gliseaza fereastra de idle, taiata la plafonul absolut; rescrie blobul si TTL-ul.
+        # Slide the idle window; rewrite the blob and its TTL.
         # touch=False (sondajul chatului, SLICE-CHAT-08): verifica, dar nu prelungeste sesiunea.
         if touch:
-            s.expires_at = min(now + _TTL_SECONDS, s.issued_at + s.abs_ttl)
+            s.expires_at = _slid_expiry(s, now)
             s.last_seen = now
-            ttl = max(1, int(s.issued_at + s.abs_ttl - now))
-            self._r.set(self._key(token), self._blob(s), ex=ttl)
+            self._save(token, s, now)
         return Validation(session=s, reason=REASON_OK,
                           issued_at=s.issued_at, last_seen=s.last_seen, now=now)
 

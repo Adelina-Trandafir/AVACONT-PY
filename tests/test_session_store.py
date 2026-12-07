@@ -1,8 +1,9 @@
 # Offline unit tests for the K-BOT auth session store + bearer guard.
 # No DB, no config.py, no network — runs anywhere:  python -m pytest tests/test_session_store.py
 #
-# Covers the Felia 1 contract: opaque CSPRNG token, 20-min sliding idle window,
-# 30-min absolute cap, instant revocation, and the guard's 401 behaviour.
+# Covers: opaque CSPRNG token, 30-min sliding idle window with no cap from login
+# (slice 0097-16; only the password_change session is capped), instant revocation,
+# and the guard's 401 behaviour.
 import sys
 import time
 import types
@@ -111,31 +112,48 @@ def test_active_use_slides_the_idle_window(monkeypatch):
     assert store.validate_and_touch(token) is not None
 
 
-def test_absolute_cap_expires_even_under_continuous_use(monkeypatch):
+def test_idle_window_is_thirty_minutes(monkeypatch):
     store = SessionStore()
     token, _ = _create(store)
     real_time = time.time()
-    # ...dar plafonul absolut (30 min de la emitere) loveste oricum, chiar cu
-    # atingeri continue in interiorul ferestrei de idle.
-    monkeypatch.setattr(time, "time", lambda: real_time + 15 * 60)
-    assert store.validate_and_touch(token) is not None
     monkeypatch.setattr(time, "time", lambda: real_time + 29 * 60)
     assert store.validate_and_touch(token) is not None
-    monkeypatch.setattr(time, "time",
-                        lambda: real_time + session_store._ABS_TTL_SECONDS + 1)
+    # 31 minutes of silence after that request: dead, and reported as idle.
+    monkeypatch.setattr(time, "time", lambda: real_time + 60 * 60)
+    v = store.validate_and_touch_ex(token)
+    assert v.session is None and v.reason == "EXPIRED_IDLE"
+
+
+def test_session_in_use_has_no_cap_from_login(monkeypatch):
+    store = SessionStore()
+    token, _ = _create(store)
+    real_time = time.time()
+    # One request every 25 minutes for a whole working day.
+    for k_step in range(1, 21):
+        monkeypatch.setattr(time, "time", lambda: real_time + k_step * 25 * 60)
+        assert store.validate_and_touch(token) is not None
+
+
+def test_no_touch_check_does_not_extend_the_session(monkeypatch):
+    store = SessionStore()
+    token, _ = _create(store)
+    real_time = time.time()
+    monkeypatch.setattr(time, "time", lambda: real_time + 20 * 60)
+    assert store.validate_and_touch_ex(token, touch=False).session is not None
+    monkeypatch.setattr(time, "time", lambda: real_time + 31 * 60)
     assert store.validate_and_touch(token) is None
 
 
-def test_slide_never_extends_past_absolute_cap(monkeypatch):
+def test_password_change_session_stays_capped_under_use(monkeypatch):
     store = SessionStore()
-    token, s = _create(store)
+    token, _ = _create(store, scope=session_store.SCOPE_PASSWORD_CHANGE)
     real_time = time.time()
-    monkeypatch.setattr(time, "time", lambda: real_time + 15 * 60)
+    monkeypatch.setattr(time, "time", lambda: real_time + 9 * 60)
     assert store.validate_and_touch(token) is not None
-    # Atins la minutul 25: glisarea (25+20=45) e taiata la plafonul absolut (30).
-    monkeypatch.setattr(time, "time", lambda: real_time + 25 * 60)
-    assert store.validate_and_touch(token) is not None
-    assert s.expires_at <= s.issued_at + session_store._ABS_TTL_SECONDS
+    monkeypatch.setattr(time, "time",
+                        lambda: real_time + session_store.PASSWORD_CHANGE_TTL_SECONDS + 1)
+    v = store.validate_and_touch_ex(token)
+    assert v.session is None and v.reason == "EXPIRED_ABSOLUTE"
 
 
 # ---------- revoke / sweep ----------
