@@ -61,9 +61,9 @@ def _marks(n):
 # what is read before anything is written
 # ---------------------------------------------------------------------------------------------
 def luna_si_banca(cursor, sid, id_luna, id_banca):
-    cursor.execute("SELECT IdLuna, An, Luna FROM TZ_BurseLuni WHERE IdLuna = %s AND IdSubunitate = %s", (id_luna, sid))
+    cursor.execute("SELECT IdLuna, An, Luna FROM Burse_Luni WHERE IdLuna = %s AND IdSubunitate = %s", (id_luna, sid))
     luna = cursor.fetchone()
-    cursor.execute("SELECT IdBanca, Banca FROM TZ_BurseBanci WHERE IdBanca = %s AND IdSubunitate = %s", (id_banca, sid))
+    cursor.execute("SELECT IdBanca, Banca FROM Burse_Banci WHERE IdBanca = %s AND IdSubunitate = %s", (id_banca, sid))
     banca = cursor.fetchone()
     if luna is None or banca is None:
         raise refuz("Luna sau banca aleasă nu există în subunitate. Reîncărcați lista.", 404)
@@ -75,12 +75,12 @@ def copii_de_operat(cursor, c):
     ids = sorted(set(c["ids"]))
     if not ids:
         raise refuz("Nu este nicio bursă bifată.")
-    cursor.execute("SELECT IdBursa, NrCrt, NumeCopil, NumeTitular, ContIBAN, CNP, Suma, Explicatie FROM TZ_BurseCopii WHERE IdLuna = %s AND IdBanca = %s "
+    cursor.execute("SELECT IdBursa, NrCrt, NumeCopil, NumeTitular, ContIBAN, CNP, Suma, Explicatie FROM Burse_Copii WHERE IdLuna = %s AND IdBanca = %s "
                    "AND IdBursa IN (" + _marks(len(ids)) + ") ORDER BY NrCrt, IdBursa FOR UPDATE", (c["id_luna"], c["id_banca"], *ids))
     randuri = cursor.fetchall()
     if len(randuri) != len(ids):
         raise refuz("Una dintre bursele bifate nu mai există în banca și luna alese. Reîncărcați lista.")
-    cursor.execute("SELECT DISTINCT IdBursa FROM TZ_BurseOper WHERE IdBursa IN (" + _marks(len(ids)) + ")", tuple(ids))
+    cursor.execute("SELECT DISTINCT IdBursa FROM Burse_Oper WHERE IdBursa IN (" + _marks(len(ids)) + ")", tuple(ids))
     if cursor.fetchone() is not None:
         raise refuz("Una dintre bursele bifate are deja operații contabile. Reîncărcați lista.")
     for r in randuri:
@@ -179,12 +179,12 @@ def titulari(cursor, c, sub, copii, mod):
 # ---------------------------------------------------------------------------------------------
 def _leaga(cursor, ids_bursa, id_oper, tip):
     for id_bursa in ids_bursa:
-        cursor.execute("INSERT INTO TZ_BurseOper (IdBursa, IdOper, Tip) VALUES (%s, %s, %s)", (id_bursa, id_oper, tip))
+        cursor.execute("INSERT INTO Burse_Oper (IdBursa, IdOper, Tip) VALUES (%s, %s, %s)", (id_bursa, id_oper, tip))
 
 
 def _leaga_op(cursor, ids_bursa, id_op):
     for id_bursa in ids_bursa:
-        cursor.execute("INSERT INTO TZ_BurseOpuri (IdBursa, IdOP) VALUES (%s, %s)", (id_bursa, id_op))
+        cursor.execute("INSERT INTO Burse_Opuri (IdBursa, IdOP) VALUES (%s, %s)", (id_bursa, id_op))
 
 
 def _evidenta(cursor, ctx, e, ids, suma, id_partener, id_nota):
@@ -331,9 +331,9 @@ def salveaza_burse(cursor, db_name, user, c):
         parte_evidenta = c["evidente"]
     # D4: the partner chosen for the bank and the way (A = «Conventie») stay on the bank of the month for the next save
     if mod == "C":
-        cursor.execute("UPDATE TZ_BurseBanci SET Conventie = 0 WHERE IdBanca = %s", (c["id_banca"],))
+        cursor.execute("UPDATE Burse_Banci SET Conventie = 0 WHERE IdBanca = %s", (c["id_banca"],))
     else:
-        cursor.execute("UPDATE TZ_BurseBanci SET IdPartener = %s, Conventie = %s WHERE IdBanca = %s", (id_banca_partener, 1 if mod == "A" else 0, c["id_banca"]))
+        cursor.execute("UPDATE Burse_Banci SET IdPartener = %s, Conventie = %s WHERE IdBanca = %s", (id_banca_partener, 1 if mod == "A" else 0, c["id_banca"]))
     logger.info("[avacont.burse] salvare %s: luna %s/%s, mod %s, %d burse, %d ordine", db_name, luna["Luna"], luna["An"], mod, len(copii), len(plati))
     return {"numarnc": c["plati"][0]["numar_nc"], "note": sorted(note), "an": an, "mod": mod, "evidente": len(parte_evidenta), "plati": plati,
             "valoare": float(total), "parteneri_noi": parteneri_noi}

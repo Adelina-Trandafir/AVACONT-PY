@@ -36,7 +36,7 @@ from .configurari.jurnale import jurnale  # noqa: E402,F401
 #                               (Clasificatii_Venituri, Clasificatii_Venituri_Buget, Clasificatii_Venituri_Rectificari)
 from .configurari.clasificatii_venituri import clasificatii_venituri  # noqa: E402,F401
 # configurari/sablon_operatii/  (slice AV01-14; sql/AVACONT/Configurari/SablonOperatii/AV01_14_sablon_operatii.sql)
-#   sablon_operatii.py -> GET/POST /api/avacont/sabloane-operatii                          (TZ_SablonOperatii, TZ_SablonOperatiiLinie)
+#   sablon_operatii.py -> GET/POST /api/avacont/sabloane-operatii                          (Sablon_Operatii, Sablon_OperatiiLinie)
 from .configurari.sablon_operatii import sablon_operatii  # noqa: E402,F401
 # introducere_date/operatii/  (stage 2; SLICE-AV08-04: every write of the accounting notes is in the NoteC_* files, gathered by NoteC.py; the routes below only read and answer)
 #   op9.py          -> GET /api/avacont/operatii-diverse/context, POST /api/avacont/operatii-diverse/salveaza           (the Access form OP9)
@@ -50,7 +50,7 @@ from .introducere_date.operatii import note_manuale  # noqa: E402,F401
 from .modificare_date.operatii import lista as modificare_operatii_lista  # noqa: E402,F401
 from .modificare_date.operatii import stergere as modificare_operatii_stergere  # noqa: E402,F401
 # configurari/sablon_salarii/  (slice AV01-15; sql/AVACONT/Configurari/SablonSalarii/AV01_15_sablon_salarii.sql)
-#   sablon_salarii.py -> GET/POST /api/avacont/sabloane-salarii                           (TZ_SablonSalarii, TZ_SablonSalariiLinie)
+#   sablon_salarii.py -> GET/POST /api/avacont/sabloane-salarii                           (Sablon_Salarii, Sablon_SalariiLinie)
 from .configurari.sablon_salarii import sablon_salarii  # noqa: E402,F401
 # introducere_date/salarii/  (slice AV03-03; the Access form Salarii2015; tables of AV03-02 / AV03-11)
 #   stat.py -> GET /api/avacont/salarii/context, GET .../stat, POST .../stat/calculeaza, POST .../stat/salveaza
@@ -58,7 +58,8 @@ from .introducere_date.salarii import stat as salarii_stat  # noqa: E402,F401
 #   documente_rute.py -> GET /api/avacont/salarii/documente, POST .../documente/adauga | sterge-operatie | sterge-document (slice AV03-06)
 from .introducere_date.salarii import documente_rute as salarii_documente  # noqa: E402,F401
 # introducere_date/burse/  (slice AV20-06; the tables of sql/AV20_03_01_burse.sql; plan docs/PLANS/PLAN_AV_BURSE.md, step 2 of §9)
-#   burse.py -> GET /api/avacont/burse/context | banci | beneficiari, POST /api/avacont/burse/import  (TZ_Burse*)
+#   burse.py -> GET /api/avacont/burse/context | banci | beneficiari, POST /api/avacont/burse/import  (Burse_*)
 from .introducere_date.burse import burse  # noqa: E402,F401
 #   burse_salvare.py -> POST /api/avacont/burse/salveaza | elimina  (slices AV20-09, AV20-10; the writing is in operatii/NoteC_burse*.py)
 from .introducere_date.burse import burse_salvare  # noqa: E402,F401
+from .introducere_date.transport_cadre import routes as transport_cadre  # noqa: E402,F401

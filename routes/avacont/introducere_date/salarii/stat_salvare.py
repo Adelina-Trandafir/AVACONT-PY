@@ -107,7 +107,7 @@ def _verifica_edusal(cursor, stat, ramane):
     pleaca = {r.id_linie: (a, r) for a in stat.articole for r in a.linii if r.id_linie is not None and not ramane[r.cheie]}
     if not pleaca:
         return
-    cursor.execute("SELECT IdSalariiLinie, COUNT(*) AS N FROM TZ_SalariiEdusal WHERE IdSalariiLinie IN (" + ", ".join(["%s"] * len(pleaca)) + ") "
+    cursor.execute("SELECT IdSalariiLinie, COUNT(*) AS N FROM Salarii_Edusal WHERE IdSalariiLinie IN (" + ", ".join(["%s"] * len(pleaca)) + ") "
                    "GROUP BY IdSalariiLinie", list(pleaca))
     for gasit in cursor.fetchall():
         art, rand = pleaca[gasit["IdSalariiLinie"]]
@@ -137,13 +137,13 @@ def _sterge_randurile(cursor, stat, ramane):
     for a in stat.articole:
         for r in a.de_felul(PC):
             if r.id_linie is not None and ramane[r.cheie] and r.id_va_salvat in pleaca_id:
-                cursor.execute("UPDATE TZ_Salarii_Stat_Linii SET IDLVA = NULL WHERE IdSalariiLinie = %s", (r.id_linie,))
+                cursor.execute("UPDATE Salarii_Stat_Linii SET IDLVA = NULL WHERE IdSalariiLinie = %s", (r.id_linie,))
                 r.id_va_salvat = None
     for r in sorted(pleaca, key=lambda x: x.fel != PC):
-        cursor.execute("DELETE FROM TZ_Salarii_Stat_Linii WHERE IdSalariiLinie = %s", (r.id_linie,))
+        cursor.execute("DELETE FROM Salarii_Stat_Linii WHERE IdSalariiLinie = %s", (r.id_linie,))
     for a in stat.articole:
         if a.ang.id_salarii is not None and not ramane[a.ang.cheie]:
-            cursor.execute("DELETE FROM TZ_Salarii_Stat WHERE IdSalarii = %s", (a.ang.id_salarii,))
+            cursor.execute("DELETE FROM Salarii_Stat WHERE IdSalarii = %s", (a.ang.id_salarii,))
 
 
 def _scrie_articol(cursor, id_stat, art, schimbate, ramane):
@@ -152,19 +152,19 @@ def _scrie_articol(cursor, id_stat, art, schimbate, ramane):
     if not ramane[ang.cheie]:
         return
     if ang.id_salarii is None:
-        cursor.execute("INSERT INTO TZ_Salarii_Stat (IdSalariiH, IDS, IdClsf, Explicatie, IdContDebit, IdPartDebit, IdContCredit, IdPartCredit, Suma) "
+        cursor.execute("INSERT INTO Salarii_Stat (IdSalariiH, IDS, IdClsf, Explicatie, IdContDebit, IdPartDebit, IdContCredit, IdPartCredit, Suma) "
                        "VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s)",
                        (id_stat, art.ids, art.id_clsf, ang.explicatie, ang.cont_debit, ang.part_debit, ang.cont_credit, ang.part_credit, ang.suma))
         ang.id_salarii = cursor.lastrowid
     elif ang.cheie in schimbate:
-        cursor.execute("UPDATE TZ_Salarii_Stat SET Suma = %s WHERE IdSalarii = %s", (ang.suma, ang.id_salarii))
+        cursor.execute("UPDATE Salarii_Stat SET Suma = %s WHERE IdSalarii = %s", (ang.suma, ang.id_salarii))
     linii_va = {r.idl: r for r in art.de_felul(VA)}
     noi_va = set()
     for r in sorted((x for x in art.linii if ramane[x.cheie]), key=lambda x: x.fel == PC):
         va = linii_va.get(r.idl_va) if r.fel == PC else None
         id_va = va.id_linie if va is not None and ramane[va.cheie] else None
         if r.id_linie is None:
-            cursor.execute("INSERT INTO TZ_Salarii_Stat_Linii (IdSalarii, IDL, Fel, IDLVA, Explicatie, IdContDebit, IdPartDebit, IdContCredit, IdPartCredit, "
+            cursor.execute("INSERT INTO Salarii_Stat_Linii (IdSalarii, IDL, Fel, IDLVA, Explicatie, IdContDebit, IdPartDebit, IdContCredit, IdPartCredit, "
                            "EsteCM, Suma, Ordine) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)",
                            (ang.id_salarii, r.idl, TIP_DIN_FEL[r.fel], id_va, r.explicatie, r.cont_debit, r.part_debit, r.cont_credit, r.part_credit,
                             int(r.este_cm), r.suma, r.ordine))
@@ -173,10 +173,10 @@ def _scrie_articol(cursor, id_stat, art, schimbate, ramane):
                 noi_va.add(r.idl)
             continue
         if r.cheie in schimbate:
-            cursor.execute("UPDATE TZ_Salarii_Stat_Linii SET Suma = %s WHERE IdSalariiLinie = %s", (r.suma, r.id_linie))
+            cursor.execute("UPDATE Salarii_Stat_Linii SET Suma = %s WHERE IdSalariiLinie = %s", (r.suma, r.id_linie))
         # A saved PC whose VA line is added only now gets its link.
         if va is not None and va.idl in noi_va and id_va is not None and r.eroare is None:
-            cursor.execute("UPDATE TZ_Salarii_Stat_Linii SET IDLVA = %s WHERE IdSalariiLinie = %s", (id_va, r.id_linie))
+            cursor.execute("UPDATE Salarii_Stat_Linii SET IDLVA = %s WHERE IdSalariiLinie = %s", (id_va, r.id_linie))
 
 
 def salveaza(cursor, user, cerere):
@@ -201,13 +201,13 @@ def salveaza(cursor, user, cerere):
 
     if nou:
         a = stat.antet
-        cursor.execute("INSERT INTO TZ_Salarii (IdSubunitate, ClsfF, An, Luna, Explicatie, Zecimale, UN) VALUES (%s, %s, %s, %s, %s, %s, %s)",
+        cursor.execute("INSERT INTO Salarii (IdSubunitate, ClsfF, An, Luna, Explicatie, Zecimale, UN) VALUES (%s, %s, %s, %s, %s, %s, %s)",
                        (a.id_subunitate, a.clsff, a.an, a.luna, explicatie_noua, a.zecimale, user))
         id_stat = cursor.lastrowid
     else:
         id_stat = stat.antet.id_stat
         if explicatie_noua != stat.antet.explicatie:
-            cursor.execute("UPDATE TZ_Salarii SET Explicatie = %s WHERE IdSalariiH = %s", (explicatie_noua, id_stat))
+            cursor.execute("UPDATE Salarii SET Explicatie = %s WHERE IdSalariiH = %s", (explicatie_noua, id_stat))
         # The operations first: a row cannot go while an operation points at it.
         NoteC.modifica_operatii_salarii(cursor, id_stat, [(i, n) for _, _, i, _, n in modificari], [i for _, _, i, _ in stergeri])
     _sterge_randurile(cursor, stat, ramane)

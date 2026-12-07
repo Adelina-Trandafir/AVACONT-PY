@@ -93,7 +93,7 @@ _SQL_ANTET = (
     "SELECT "
     "IDDF, CodAngajament, CUAL, ObiectDDF, Comp, Program, "
     "DataCreare, DataDef, Stare, PartAng, CodFiscal, NumePartener, "
-    "Salarii, Incarcat, Preluat, Manual "
+    "Incarcat, Preluat, Manual "
     "FROM FX_DDF "
     "WHERE CodAngajament = %s "
     "ORDER BY IDDF, CUAL"
@@ -264,7 +264,7 @@ def get_ddf():
         antet = []
         for (iddf, cod_angajament, cual, obiect_ddf, comp, program,
              data_creare, data_def, stare, part_ang, cod_fiscal, nume_partener,
-             salarii, incarcat, preluat, manual) in cursor.fetchall():
+             incarcat, preluat, manual) in cursor.fetchall():
             antet.append({
                 "iddf": int(iddf) if iddf is not None else None,
                 "cod_angajament": cod_angajament,
@@ -280,7 +280,6 @@ def get_ddf():
                 "part_ang": bool(part_ang),
                 "cod_fiscal": cod_fiscal,
                 "nume_partener": nume_partener,
-                "salarii": bool(salarii),
                 "incarcat": bool(incarcat),
                 "preluat": bool(preluat),
                 # Slice 0081-02: created in K-BOT («Angajament nou»); gates «Definitiveaza» /

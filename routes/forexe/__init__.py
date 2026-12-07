@@ -161,6 +161,10 @@ from . import print_count  # noqa: E402,F401
 # grupe.py = GET/POST /api/forexe/grupe..., POST .../grupe/alias: the groups of angajamente and
 # the alias of an angajament (slice 0008-02, sql/0008_02_alias_grupe.sql).
 from . import grupe  # noqa: E402,F401
+
+# tipuri_angajament.py = GET /api/forexe/ddf/tipuri-angajament + the read / write of FX_Angajamente.IdTip,
+# used by ddf_edit.py (slice 0131, sql/0131_01_*.sql).
+from . import tipuri_angajament  # noqa: E402,F401
 # receptii_observate.py = POST /api/forexe/receptii/data-schimbata: a reception whose date the
 # operator changed in the FOREXE page of K-BOT is moved to the new date BEFORE the download, so
 # step 4b does not create a second reception (slice 0076-01). After prelucrare_pasi (it reuses

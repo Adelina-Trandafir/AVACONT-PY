@@ -177,6 +177,7 @@ _RUTA_LISTA = "/api/forexe/ddf/de-semnat"
 _CITIRI_LIBERE = frozenset({
     "/api/forexe/ddf/clasificatii", "/api/forexe/ddf/parteneri",
     "/api/forexe/ddf/comp", "/api/forexe/ddf/surse-program",
+    "/api/forexe/ddf/tipuri-angajament",
 })
 
 

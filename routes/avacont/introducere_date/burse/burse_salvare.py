@@ -153,7 +153,7 @@ def post_burse_banca_partener():
         with NoteC.salvare(db_name) as conn:
             cursor = conn.cursor(dictionary=True)
             sub = NoteC.subunitate_pentru(cursor, None, sid)
-            cursor.execute("SELECT IdBanca FROM TZ_BurseBanci WHERE IdBanca = %s AND IdSubunitate = %s FOR UPDATE", (id_banca, sid))
+            cursor.execute("SELECT IdBanca FROM Burse_Banci WHERE IdBanca = %s AND IdSubunitate = %s FOR UPDATE", (id_banca, sid))
             if cursor.fetchone() is None:
                 raise OpEroare("Banca aleasă nu există în subunitate. Reîncărcați lista.", 404)
             partener = None
@@ -161,7 +161,7 @@ def post_burse_banca_partener():
                 partener = NoteC.partener_al_sursei(cursor, id_partener, sub["SursaSector"], an)
                 if partener is None:
                     raise OpEroare("Partenerul ales nu mai există.", 404)
-            cursor.execute("UPDATE TZ_BurseBanci SET IdPartener = %s WHERE IdBanca = %s", (id_partener, id_banca))
+            cursor.execute("UPDATE Burse_Banci SET IdPartener = %s WHERE IdBanca = %s", (id_partener, id_banca))
         return json_utf8({"idbanca": id_banca, "idpartener": id_partener, "partener": partener["DenumirePartener"] if partener else ""}, 200)
     except NoteC.NoteCEroare as err:
         return json_utf8(err.corp(), err.status)

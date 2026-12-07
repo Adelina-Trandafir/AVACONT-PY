@@ -49,18 +49,18 @@ def _sume_pe_stat(cursor, sql, id_subunitate, fel_din_rand):
 
 def state(cursor, id_subunitate):
     """The pay rolls of the subunit in the order of the tree: form, then the newest month first. `cursor` is a dictionary cursor."""
-    cursor.execute("SELECT h.IdSalariiH, h.ClsfF, f.Denumire, h.An, h.Luna, h.Explicatie, h.Zecimale FROM TZ_Salarii h "
+    cursor.execute("SELECT h.IdSalariiH, h.ClsfF, f.Denumire, h.An, h.Luna, h.Explicatie, h.Zecimale FROM Salarii h "
                    "LEFT JOIN AVACONT_COMUN.DefaClsfF f ON f.ClsfF = h.ClsfF WHERE h.IdSubunitate = %s "
                    "ORDER BY h.ClsfF, h.An DESC, h.Luna DESC, h.IdSalariiH DESC", (id_subunitate,))
     antete = cursor.fetchall()
-    ang = _sume_pe_stat(cursor, "SELECT r.IdSalariiH, 'ANG' AS Fel, SUM(r.Suma) AS Suma FROM TZ_Salarii_Stat r "
-                        "JOIN TZ_Salarii h ON h.IdSalariiH = r.IdSalariiH WHERE h.IdSubunitate = %s GROUP BY r.IdSalariiH",
+    ang = _sume_pe_stat(cursor, "SELECT r.IdSalariiH, 'ANG' AS Fel, SUM(r.Suma) AS Suma FROM Salarii_Stat r "
+                        "JOIN Salarii h ON h.IdSalariiH = r.IdSalariiH WHERE h.IdSubunitate = %s GROUP BY r.IdSalariiH",
                         id_subunitate, lambda fel: fel)
-    linii = _sume_pe_stat(cursor, "SELECT r.IdSalariiH, l.Fel, SUM(l.Suma) AS Suma FROM TZ_Salarii_Stat_Linii l "
-                          "JOIN TZ_Salarii_Stat r ON r.IdSalarii = l.IdSalarii JOIN TZ_Salarii h ON h.IdSalariiH = r.IdSalariiH "
+    linii = _sume_pe_stat(cursor, "SELECT r.IdSalariiH, l.Fel, SUM(l.Suma) AS Suma FROM Salarii_Stat_Linii l "
+                          "JOIN Salarii_Stat r ON r.IdSalarii = l.IdSalarii JOIN Salarii h ON h.IdSalariiH = r.IdSalariiH "
                           "WHERE h.IdSubunitate = %s GROUP BY r.IdSalariiH, l.Fel", id_subunitate, FEL_DIN_TIP.__getitem__)
     inregistrate = _sume_pe_stat(cursor, "SELECT d.IdSalariiH, d.Fel, SUM(x.Suma) AS Suma FROM TZ_Documente d "
-                                 "JOIN TZ_Salarii h ON h.IdSalariiH = d.IdSalariiH JOIN TZ_Oper o ON o.IdDocument = d.IdDocument "
+                                 "JOIN Salarii h ON h.IdSalariiH = d.IdSalariiH JOIN TZ_Oper o ON o.IdDocument = d.IdDocument "
                                  "JOIN TZ_Debit x ON x.IdOper = o.IdOper WHERE h.IdSubunitate = %s AND d.Fel IN ('ANG', 'VA', 'PC', 'PN') "
                                  "GROUP BY d.IdSalariiH, d.Fel", id_subunitate, str.upper)
     return [_stat(a, ang.get(a["IdSalariiH"], {}), linii.get(a["IdSalariiH"], {}), inregistrate.get(a["IdSalariiH"], {})) for a in antete]

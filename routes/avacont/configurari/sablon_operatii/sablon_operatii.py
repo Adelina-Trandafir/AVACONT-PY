@@ -1,6 +1,6 @@
 # routes/avacont/configurari/sablon_operatii/sablon_operatii.py
 """
-The operation templates of the unit database (slice AV01-14; tables TZ_SablonOperatii + TZ_SablonOperatiiLinie; the Access DefaNoteA + DefaNote,
+The operation templates of the unit database (slice AV01-14; tables Sablon_Operatii + Sablon_OperatiiLinie; the Access DefaNoteA + DefaNote,
 button OCI, form Operatii2020). Named SablonOperatii by the operator (27.10.2026).
 
 A template = a HEADER (journal, type M/A, kind E/P/A, explanation, department, payment text, classification key) + LINES (debit account, credit account,
@@ -77,7 +77,7 @@ def get_sabloane_operatii():
         conn = get_kbot_connection(db_name)
         cursor = conn.cursor()
         cursor.execute("SELECT IdSablon, IdJurnal, Tip, Fel, Explicatie, Compartiment, FelOP, Cheie, IdSubunitate "
-                       "  FROM TZ_SablonOperatii ORDER BY Tip, Fel, Explicatie, IdSablon")
+                       "  FROM Sablon_Operatii ORDER BY Tip, Fel, Explicatie, IdSablon")
         sabloane = {}
         for r in cursor.fetchall():
             sabloane[int(r[0])] = {"idsablon": int(r[0]), "idjurnal": int(r[1]), "tip": r[2], "fel": r[3], "explicatie": r[4] or "",
@@ -87,7 +87,7 @@ def get_sabloane_operatii():
         folosite = {int(r[0]) for r in cursor.fetchall()}
         cursor.execute("SELECT IdLinie, IdSablon, Forma, ContDebit, ContCredit, PartDebitMod, IdPartDebit, PartCreditMod, IdPartCredit, "
                        "       PA, Ordonantare, Chelt, IdClsf, AnaliticDebit, AnaliticCredit "
-                       "  FROM TZ_SablonOperatiiLinie ORDER BY IdSablon, Forma, IdLinie")
+                       "  FROM Sablon_OperatiiLinie ORDER BY IdSablon, Forma, IdLinie")
         for r in cursor.fetchall():
             sablon = sabloane.get(int(r[1]))
             if sablon is None:
@@ -318,7 +318,7 @@ def _rand_citit(forma, cont_debit, analitic_debit, cont_credit, analitic_credit)
 def _scrie_linii(cursor, s):
     """Writes the lines of one template (inside the caller's transaction) without ever deleting a line to write it again: a line that has its key is
     updated, a new one is inserted, a stored line the request no longer has is deleted. Returns None or a (message, status) pair."""
-    cursor.execute("SELECT IdLinie, Forma, ContDebit, AnaliticDebit, ContCredit, AnaliticCredit FROM TZ_SablonOperatiiLinie "
+    cursor.execute("SELECT IdLinie, Forma, ContDebit, AnaliticDebit, ContCredit, AnaliticCredit FROM Sablon_OperatiiLinie "
                    "WHERE IdSablon = %s FOR UPDATE", (s["idsablon"],))
     vechi = {int(r[0]): r[1:] for r in cursor.fetchall()}
     trimise = [l["idlinie"] for l in s["linii"] if l["idlinie"] is not None]
@@ -326,7 +326,7 @@ def _scrie_linii(cursor, s):
         return (f"Șablonul «{s['explicatie']}»: un rând nu mai este în șablon (l-a schimbat altcineva). Reîncărcați șabloanele.", 409)
     for idlinie in sorted(set(vechi) - set(trimise)):
         try:
-            cursor.execute("DELETE FROM TZ_SablonOperatiiLinie WHERE IdLinie = %s AND IdSablon = %s", (idlinie, s["idsablon"]))
+            cursor.execute("DELETE FROM Sablon_OperatiiLinie WHERE IdLinie = %s AND IdSablon = %s", (idlinie, s["idsablon"]))
         except mysql.connector.Error as e:
             if e.errno == errorcode.ER_ROW_IS_REFERENCED_2:
                 return (f"Șablonul «{s['explicatie']}», rândul {_rand_citit(*vechi[idlinie])}: are operații înregistrate și nu se poate șterge.", 409)
@@ -343,12 +343,12 @@ def _scrie_linii(cursor, s):
                   int(l["pa"]), int(l["ordonantare"]), int(l["chelt"]), l["idclsf"], l["analiticdebit"], l["analiticcredit"])
         if l["idlinie"] is None:
             cursor.execute(
-                "INSERT INTO TZ_SablonOperatiiLinie (IdSablon, Forma, ContDebit, ContCredit, PartDebitMod, IdPartDebit, PartCreditMod, IdPartCredit, "
+                "INSERT INTO Sablon_OperatiiLinie (IdSablon, Forma, ContDebit, ContCredit, PartDebitMod, IdPartDebit, PartCreditMod, IdPartCredit, "
                 "PA, Ordonantare, Chelt, IdClsf, AnaliticDebit, AnaliticCredit) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)",
                 (s["idsablon"],) + valori)
         else:
             cursor.execute(
-                "UPDATE TZ_SablonOperatiiLinie SET Forma = %s, ContDebit = %s, ContCredit = %s, PartDebitMod = %s, IdPartDebit = %s, PartCreditMod = %s, "
+                "UPDATE Sablon_OperatiiLinie SET Forma = %s, ContDebit = %s, ContCredit = %s, PartDebitMod = %s, IdPartDebit = %s, PartCreditMod = %s, "
                 "IdPartCredit = %s, PA = %s, Ordonantare = %s, Chelt = %s, IdClsf = %s, AnaliticDebit = %s, AnaliticCredit = %s "
                 "WHERE IdLinie = %s AND IdSablon = %s", valori + (l["idlinie"], s["idsablon"]))
     return None
@@ -378,12 +378,12 @@ def post_sabloane_operatii():
             rollback(conn)
             return json_utf8({"error": eroare}, 400)
         for ids in sterse:
-            cursor.execute("SELECT Explicatie FROM TZ_SablonOperatii WHERE IdSablon = %s", (ids,))
+            cursor.execute("SELECT Explicatie FROM Sablon_Operatii WHERE IdSablon = %s", (ids,))
             gasit = cursor.fetchone()
             if not gasit:
                 continue
             try:
-                cursor.execute("DELETE FROM TZ_SablonOperatii WHERE IdSablon = %s", (ids,))
+                cursor.execute("DELETE FROM Sablon_Operatii WHERE IdSablon = %s", (ids,))
             except mysql.connector.Error as e:
                 if e.errno == errorcode.ER_ROW_IS_REFERENCED_2:
                     rollback(conn)
@@ -392,16 +392,16 @@ def post_sabloane_operatii():
         for s in sabloane:
             if s["idsablon"] is None:
                 cursor.execute(
-                    "INSERT INTO TZ_SablonOperatii (IdJurnal, IdSubunitate, Tip, Fel, Explicatie, Compartiment, FelOP, Cheie) VALUES (%s, %s, %s, %s, %s, %s, %s, %s)",
+                    "INSERT INTO Sablon_Operatii (IdJurnal, IdSubunitate, Tip, Fel, Explicatie, Compartiment, FelOP, Cheie) VALUES (%s, %s, %s, %s, %s, %s, %s, %s)",
                     (s["idjurnal"], s["idsubunitate"], s["tip"], s["fel"], s["explicatie"], s["compartiment"], s["felop"], s["cheie"]))
                 s["idsablon"] = int(cursor.lastrowid)
             else:
                 cursor.execute(
-                    "UPDATE TZ_SablonOperatii SET IdJurnal = %s, IdSubunitate = %s, Tip = %s, Fel = %s, Explicatie = %s, Compartiment = %s, FelOP = %s, Cheie = %s "
+                    "UPDATE Sablon_Operatii SET IdJurnal = %s, IdSubunitate = %s, Tip = %s, Fel = %s, Explicatie = %s, Compartiment = %s, FelOP = %s, Cheie = %s "
                     "WHERE IdSablon = %s",
                     (s["idjurnal"], s["idsubunitate"], s["tip"], s["fel"], s["explicatie"], s["compartiment"], s["felop"], s["cheie"], s["idsablon"]))
                 if cursor.rowcount == 0:
-                    cursor.execute("SELECT 1 FROM TZ_SablonOperatii WHERE IdSablon = %s", (s["idsablon"],))
+                    cursor.execute("SELECT 1 FROM Sablon_Operatii WHERE IdSablon = %s", (s["idsablon"],))
                     if not cursor.fetchone():
                         rollback(conn)
                         return json_utf8({"error": f"Șablonul «{s['explicatie']}» nu mai există (l-a șters altcineva)."}, 404)

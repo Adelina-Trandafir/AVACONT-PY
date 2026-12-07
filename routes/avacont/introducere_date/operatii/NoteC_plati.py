@@ -352,7 +352,7 @@ def sterge_plata(cursor, id_op):
         if NoteC.perioada_inchisa(doc["DataDocument"], NoteC.data_ultimei_inchideri(cursor, doc["IdSubunitate"], doc["An"])):
             raise PlatiEroare("Plata face parte dintr-o perioadă închisă și nu se mai poate șterge.", "PLATA_INCHISA")
     cursor.execute("DELETE FROM TZ_PlatiFacturi WHERE IdOP = %s OR IdPlata = %s", (id_op, op["IdOper"]))
-    cursor.execute("DELETE FROM TZ_BurseOpuri WHERE IdOP = %s", (id_op,))   # AV20-10: the scholarship row of the order
+    cursor.execute("DELETE FROM Burse_Opuri WHERE IdOP = %s", (id_op,))   # AV20-10: the scholarship row of the order
     cursor.execute("DELETE FROM TZ_OPuri WHERE IdOP = %s", (id_op,))
     NoteC.sterge_operatie(cursor, op["IdOper"])   # SLICE-AV08-04: the one delete of an operation
     if doc is not None:

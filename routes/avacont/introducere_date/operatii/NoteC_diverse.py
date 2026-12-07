@@ -14,7 +14,7 @@ def salveaza_operatii_diverse(cursor, user, cerere):
     Returns (IdNota, [{idlinie, iddocument, idoper}])."""
     sid, an = cerere["idsubunitate"], cerere["an"]
     sub = NoteC.subunitate_pentru(cursor, None, sid)
-    cursor.execute("SELECT s.IdSablon, s.IdJurnal, s.IdSubunitate, s.Tip, s.Explicatie, s.Compartiment, j.Cod FROM TZ_SablonOperatii s "
+    cursor.execute("SELECT s.IdSablon, s.IdJurnal, s.IdSubunitate, s.Tip, s.Explicatie, s.Compartiment, j.Cod FROM Sablon_Operatii s "
                    "JOIN TZ_Jurnale j ON j.IdJurnal = s.IdJurnal WHERE s.IdSablon = %s", (cerere["idsablon"],))
     sablon = cursor.fetchone()
     if sablon is None or sablon["Tip"] != "A":
@@ -26,7 +26,7 @@ def salveaza_operatii_diverse(cursor, user, cerere):
     data = cerere["datadocument"]
     NoteC.verifica_data_operatie(data, an, NoteC.data_ultimei_inchideri(cursor, sid, an), sablon["Cod"], "datadocument")
     cursor.execute("SELECT IdLinie, Forma, ContDebit, AnaliticDebit, ContCredit, AnaliticCredit, PartDebitMod, IdPartDebit, PartCreditMod, IdPartCredit, "
-                   "PA, Ordonantare, Chelt, IdClsf FROM TZ_SablonOperatiiLinie WHERE IdSablon = %s ORDER BY IdLinie", (cerere["idsablon"],))
+                   "PA, Ordonantare, Chelt, IdClsf FROM Sablon_OperatiiLinie WHERE IdSablon = %s ORDER BY IdLinie", (cerere["idsablon"],))
     linii = [l for l in cursor.fetchall() if l["IdLinie"] in cerere["sume"]]
     if len(linii) != len(cerere["sume"]):
         raise NoteCEroare("O linie nu aparține șablonului ales (șablonul s-a schimbat între timp).", "SABLON_SCHIMBAT")

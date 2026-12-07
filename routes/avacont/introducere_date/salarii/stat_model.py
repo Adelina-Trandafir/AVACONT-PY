@@ -61,9 +61,9 @@ class Rand:
     ordine: int = 0
     idl_va: int | None = None          # PC only: the template line of the VA it pays
     suma: Decimal | None = None
-    id_salarii: int | None = None      # TZ_Salarii_Stat.IdSalarii of a saved ANG row
-    id_linie: int | None = None        # TZ_Salarii_Stat_Linii.IdSalariiLinie of a saved line
-    id_va_salvat: int | None = None    # TZ_Salarii_Stat_Linii.IDLVA as saved
+    id_salarii: int | None = None      # Salarii_Stat.IdSalarii of a saved ANG row
+    id_linie: int | None = None        # Salarii_Stat_Linii.IdSalariiLinie of a saved line
+    id_va_salvat: int | None = None    # Salarii_Stat_Linii.IDLVA as saved
     operatii: list = field(default_factory=list)   # [(IdOper, sum of the debit)]
     eroare: str | None = None
 

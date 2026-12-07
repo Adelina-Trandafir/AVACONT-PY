@@ -1,6 +1,6 @@
 # routes/avacont/configurari/sablon_salarii/sablon_salarii.py
 """
-The salary templates of the unit database (slice AV01-15; tables TZ_SablonSalarii + TZ_SablonSalariiLinie; the Access DefaSalarii + VA + PC + PN,
+The salary templates of the unit database (slice AV01-15; tables Sablon_Salarii + Sablon_SalariiLinie; the Access DefaSalarii + VA + PC + PN,
 button OCS, form OCS). Named SablonSalarii by the operator. Keys renamed in slice AV03-11 (IDS, IDL, IDLVA).
 
 An ARTICLE (a classification of the pay roll, NN.NN.NN, of one SUBUNIT) has ONE commitment operation (debit / credit base accounts + partners) and lines of
@@ -61,7 +61,7 @@ def get_sabloane_salarii():
         conn = get_kbot_connection(db_name)
         cursor = conn.cursor()
         cursor.execute("SELECT IDS, IdSubunitate, Clasificatie, Explicatie, ContDebit, ContCredit, IdPartDebit, IdPartCredit "
-                       "  FROM TZ_SablonSalarii ORDER BY IdSubunitate, Clasificatie, IDS")
+                       "  FROM Sablon_Salarii ORDER BY IdSubunitate, Clasificatie, IDS")
         articole = {}
         for r in cursor.fetchall():
             articole[int(r[0])] = {
@@ -70,7 +70,7 @@ def get_sabloane_salarii():
                 "idpartdebit": int(r[6]) if r[6] is not None else None,
                 "idpartcredit": int(r[7]) if r[7] is not None else None, "linii": []}
         cursor.execute("SELECT IDL, IDS, Tip, IDLVA, Explicatie, ContDebit, ContCredit, IdPartDebit, IdPartCredit, EsteCM "
-                       "  FROM TZ_SablonSalariiLinie ORDER BY IDS, Tip, Ordine, IDL")
+                       "  FROM Sablon_SalariiLinie ORDER BY IDS, Tip, Ordine, IDL")
         for r in cursor.fetchall():
             articol = articole.get(int(r[1]))
             if articol is None:
@@ -283,7 +283,7 @@ def _verifica_cm(cursor, articole):
                 continue
             salvate = set()
             if a["ids"] is not None:
-                cursor.execute("SELECT IDL FROM TZ_SablonSalariiLinie WHERE IDS = %s AND Tip = %s AND EsteCM = 1", (a["ids"], tip))
+                cursor.execute("SELECT IDL FROM Sablon_SalariiLinie WHERE IDS = %s AND Tip = %s AND EsteCM = 1", (a["ids"], tip))
                 salvate = {int(r[0]) for r in cursor.fetchall()}
             if any(l["idl"] not in salvate for l in bifate):
                 nume = ", ".join(f"«{l['explicatie']}»" for l in bifate)
@@ -304,7 +304,7 @@ def _verifica_debit_retineri(cursor, articole):
         salvate = {}
         if a["ids"] is not None:
             cursor.execute(
-                "SELECT l.IDL, l.ContDebit, l.IdPartDebit FROM TZ_SablonSalariiLinie l JOIN TZ_SablonSalarii s ON s.IDS = l.IDS "
+                "SELECT l.IDL, l.ContDebit, l.IdPartDebit FROM Sablon_SalariiLinie l JOIN Sablon_Salarii s ON s.IDS = l.IDS "
                 " WHERE l.IDS = %s AND l.Tip = 'RETINERE' AND NOT (l.ContDebit <=> s.ContCredit AND l.IdPartDebit <=> s.IdPartCredit)",
                 (a["ids"],))
             salvate = {int(r[0]): (int(r[1]), int(r[2]) if r[2] is not None else None) for r in cursor.fetchall()}
@@ -319,25 +319,25 @@ def _scrie_articol(cursor, a):
     """Writes one article and its lines (inside the caller's transaction); returns None or a (message, status) pair."""
     if a["ids"] is None:
         cursor.execute(
-            "INSERT INTO TZ_SablonSalarii (IdSubunitate, Clasificatie, Explicatie, ContDebit, ContCredit, IdPartDebit, IdPartCredit) "
+            "INSERT INTO Sablon_Salarii (IdSubunitate, Clasificatie, Explicatie, ContDebit, ContCredit, IdPartDebit, IdPartCredit) "
             "VALUES (%s, %s, %s, %s, %s, %s, %s)",
             (a["idsubunitate"], a["clasificatie"], a["explicatie"], a["contdebit"], a["contcredit"], a["idpartdebit"], a["idpartcredit"]))
         a["ids"] = int(cursor.lastrowid)
         vechi = set()
     else:
-        cursor.execute("SELECT 1 FROM TZ_SablonSalarii WHERE IDS = %s", (a["ids"],))
+        cursor.execute("SELECT 1 FROM Sablon_Salarii WHERE IDS = %s", (a["ids"],))
         if not cursor.fetchone():
             return f"Articolul {a['clasificatie']} nu mai există (l-a șters altcineva).", 404
         cursor.execute(
-            "UPDATE TZ_SablonSalarii SET IdSubunitate = %s, Clasificatie = %s, Explicatie = %s, ContDebit = %s, ContCredit = %s, "
+            "UPDATE Sablon_Salarii SET IdSubunitate = %s, Clasificatie = %s, Explicatie = %s, ContDebit = %s, ContCredit = %s, "
             "IdPartDebit = %s, IdPartCredit = %s WHERE IDS = %s",
             (a["idsubunitate"], a["clasificatie"], a["explicatie"], a["contdebit"], a["contcredit"], a["idpartdebit"], a["idpartcredit"], a["ids"]))
-        cursor.execute("SELECT IDL FROM TZ_SablonSalariiLinie WHERE IDS = %s", (a["ids"],))
+        cursor.execute("SELECT IDL FROM Sablon_SalariiLinie WHERE IDS = %s", (a["ids"],))
         vechi = {int(r[0]) for r in cursor.fetchall()}
     pastrate = {l["idl"] for l in a["linii"] if l["idl"] is not None}
     for idl in vechi - pastrate:
         try:
-            cursor.execute("DELETE FROM TZ_SablonSalariiLinie WHERE IDL = %s", (idl,))
+            cursor.execute("DELETE FROM Sablon_SalariiLinie WHERE IDL = %s", (idl,))
         except mysql.connector.Error as e:
             if e.errno == errorcode.ER_ROW_IS_REFERENCED_2:
                 return f"Articolul {a['clasificatie']}: o linie ștearsă este folosită de operații și nu se poate șterge.", 409
@@ -350,18 +350,18 @@ def _scrie_articol(cursor, a):
                   int(l["estecm"]))
         if l["idl"] is not None and l["idl"] in vechi:
             cursor.execute(
-                "UPDATE TZ_SablonSalariiLinie SET Tip = %s, IDLVA = NULL, Ordine = %s, Explicatie = %s, ContDebit = %s, ContCredit = %s, "
+                "UPDATE Sablon_SalariiLinie SET Tip = %s, IDLVA = NULL, Ordine = %s, Explicatie = %s, ContDebit = %s, ContCredit = %s, "
                 "IdPartDebit = %s, IdPartCredit = %s, EsteCM = %s WHERE IDL = %s AND IDS = %s",
                 valori + (l["idl"], a["ids"]))
             ids_linii[l["ref"]] = l["idl"]
         else:
             cursor.execute(
-                "INSERT INTO TZ_SablonSalariiLinie (IDS, Tip, Ordine, Explicatie, ContDebit, ContCredit, IdPartDebit, IdPartCredit, EsteCM) "
+                "INSERT INTO Sablon_SalariiLinie (IDS, Tip, Ordine, Explicatie, ContDebit, ContCredit, IdPartDebit, IdPartCredit, EsteCM) "
                 "VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s)", (a["ids"],) + valori)
             ids_linii[l["ref"]] = int(cursor.lastrowid)
     for l in a["linii"]:
         if l["refva"] is not None and l["refva"] in ids_linii:
-            cursor.execute("UPDATE TZ_SablonSalariiLinie SET IDLVA = %s WHERE IDL = %s", (ids_linii[l["refva"]], ids_linii[l["ref"]]))
+            cursor.execute("UPDATE Sablon_SalariiLinie SET IDLVA = %s WHERE IDL = %s", (ids_linii[l["refva"]], ids_linii[l["ref"]]))
     return None
 
 
@@ -389,12 +389,12 @@ def post_sabloane_salarii():
             rollback(conn)
             return json_utf8({"error": eroare}, 400)
         for ida in sterse:
-            cursor.execute("SELECT Clasificatie FROM TZ_SablonSalarii WHERE IDS = %s", (ida,))
+            cursor.execute("SELECT Clasificatie FROM Sablon_Salarii WHERE IDS = %s", (ida,))
             gasit = cursor.fetchone()
             if not gasit:
                 continue
             try:
-                cursor.execute("DELETE FROM TZ_SablonSalarii WHERE IDS = %s", (ida,))
+                cursor.execute("DELETE FROM Sablon_Salarii WHERE IDS = %s", (ida,))
             except mysql.connector.Error as e:
                 if e.errno == errorcode.ER_ROW_IS_REFERENCED_2:
                     rollback(conn)

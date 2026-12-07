@@ -50,11 +50,11 @@ def _randuri_stat(cursor, id_stat, fel):
     conturi = ("JOIN TZ_PlanCont pd ON pd.IdCont = r.IdContDebit JOIN TZ_PlanCont pc ON pc.IdCont = r.IdContCredit "
                "LEFT JOIN Parteneri qd ON qd.IdPartener = r.IdPartDebit LEFT JOIN Parteneri qc ON qc.IdPartener = r.IdPartCredit ")
     if fel == ANG:
-        cursor.execute("SELECT r.IdSalarii AS Id, r.IdClsf, c.Clsf, " + comun + " FROM TZ_Salarii_Stat r JOIN Clasificatii c ON c.IDClsf = r.IdClsf "
+        cursor.execute("SELECT r.IdSalarii AS Id, r.IdClsf, c.Clsf, " + comun + " FROM Salarii_Stat r JOIN Clasificatii c ON c.IDClsf = r.IdClsf "
                        + conturi + "WHERE r.IdSalariiH = %s ORDER BY c.Clsf, r.IdSalarii", (id_stat,))
     else:
-        cursor.execute("SELECT r.IdSalariiLinie AS Id, a.IdClsf, c.Clsf, " + comun + " FROM TZ_Salarii_Stat_Linii r "
-                       "JOIN TZ_Salarii_Stat a ON a.IdSalarii = r.IdSalarii JOIN Clasificatii c ON c.IDClsf = a.IdClsf " + conturi
+        cursor.execute("SELECT r.IdSalariiLinie AS Id, a.IdClsf, c.Clsf, " + comun + " FROM Salarii_Stat_Linii r "
+                       "JOIN Salarii_Stat a ON a.IdSalarii = r.IdSalarii JOIN Clasificatii c ON c.IDClsf = a.IdClsf " + conturi
                        + "WHERE a.IdSalariiH = %s AND r.Fel = %s ORDER BY c.Clsf, r.Ordine, r.IdSalariiLinie", (id_stat, TIP_DIN_FEL[fel]))
     return {r["Id"]: r for r in cursor.fetchall()}
 

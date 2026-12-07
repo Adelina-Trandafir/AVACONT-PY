@@ -136,7 +136,7 @@ def cont_pentru(cursor, id_subunitate, cont, analitic, clsf_f, clsf_e):
 
 def linii_sablon(cursor, id_sablon, forma):
     cursor.execute("SELECT IdLinie, Forma, ContDebit, AnaliticDebit, ContCredit, AnaliticCredit, PartDebitMod, IdPartDebit, PartCreditMod, IdPartCredit, "
-                   "PA, Ordonantare, Chelt FROM TZ_SablonOperatiiLinie WHERE IdSablon = %s AND (Forma = %s OR Forma IS NULL OR Forma = '')",
+                   "PA, Ordonantare, Chelt FROM Sablon_OperatiiLinie WHERE IdSablon = %s AND (Forma = %s OR Forma IS NULL OR Forma = '')",
                    (id_sablon, forma))
     randuri = cursor.fetchall()
     # An explicit form takes precedence over the template's row configured for every form.

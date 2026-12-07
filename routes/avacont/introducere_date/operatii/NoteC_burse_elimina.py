@@ -25,7 +25,7 @@ def _copii(cursor, c):
     ids = sorted(set(c["ids"]))
     if not ids:
         raise refuz("Nu este nicio bursă de scos din operații.", 400)
-    cursor.execute("SELECT IdBursa, Suma, NumeCopil FROM TZ_BurseCopii WHERE IdLuna = %s AND IdBanca = %s AND IdBursa IN (" + _marks(len(ids)) + ") FOR UPDATE",
+    cursor.execute("SELECT IdBursa, Suma, NumeCopil FROM Burse_Copii WHERE IdLuna = %s AND IdBanca = %s AND IdBursa IN (" + _marks(len(ids)) + ") FOR UPDATE",
                    (c["id_luna"], c["id_banca"], *ids))
     randuri = {r["IdBursa"]: r for r in cursor.fetchall()}
     if len(randuri) != len(ids):
@@ -36,7 +36,7 @@ def _copii(cursor, c):
 def _legaturi(cursor, ids):
     """{IdBursa: {'E': IdOper | None, 'P': IdOper | None}} of the rows taken out."""
     out = {i: {"E": None, "P": None} for i in ids}
-    cursor.execute("SELECT IdBursa, IdOper, Tip FROM TZ_BurseOper WHERE IdBursa IN (" + _marks(len(ids)) + ") ORDER BY IdBursaOper", tuple(ids))
+    cursor.execute("SELECT IdBursa, IdOper, Tip FROM Burse_Oper WHERE IdBursa IN (" + _marks(len(ids)) + ") ORDER BY IdBursaOper", tuple(ids))
     for r in cursor.fetchall():
         if r["Tip"] in out[r["IdBursa"]]:
             out[r["IdBursa"]][r["Tip"]] = r["IdOper"]
@@ -45,7 +45,7 @@ def _legaturi(cursor, ids):
 
 def _ramase(cursor, id_oper, tip, scoase):
     """The rows that stay on the operation after `scoase` (a set of IdBursa) is taken out."""
-    cursor.execute("SELECT IdBursa FROM TZ_BurseOper WHERE IdOper = %s AND Tip = %s", (id_oper, tip))
+    cursor.execute("SELECT IdBursa FROM Burse_Oper WHERE IdOper = %s AND Tip = %s", (id_oper, tip))
     return [r["IdBursa"] for r in cursor.fetchall() if r["IdBursa"] not in scoase]
 
 
@@ -95,10 +95,10 @@ def _sterge_plata_completa(cursor, id_oper, doc):
         if motiv:
             raise refuz(motiv + " Plata și ordinul nu se mai pot șterge.")
     if ordine:
-        cursor.execute("DELETE FROM TZ_BurseOpuri WHERE IdOP IN (" + _marks(len(ordine)) + ")", tuple(ordine))
+        cursor.execute("DELETE FROM Burse_Opuri WHERE IdOP IN (" + _marks(len(ordine)) + ")", tuple(ordine))
     cursor.execute("DELETE FROM TZ_PlatiFacturi WHERE IdPlata = %s", (id_oper,))
     cursor.execute("DELETE FROM TZ_OPuri WHERE IdOper = %s", (id_oper,))
-    cursor.execute("DELETE FROM TZ_BurseOper WHERE IdOper = %s", (id_oper,))
+    cursor.execute("DELETE FROM Burse_Oper WHERE IdOper = %s", (id_oper,))
     NoteC.sterge_operatie(cursor, id_oper)
     _curata(cursor, doc)
 
@@ -106,7 +106,7 @@ def _sterge_plata_completa(cursor, id_oper, doc):
 def _scoate_din_plata(cursor, id_oper, scoase, suma_scoasa, copii):
     """Partial: the orders of the removed children go (or lose their amount), the payment operation is reduced, the allocations follow."""
     for id_bursa in scoase:
-        cursor.execute("SELECT bp.IdBursaOp, bp.IdOP, p.Valoare FROM TZ_BurseOpuri bp JOIN TZ_OPuri p ON p.IdOP = bp.IdOP "
+        cursor.execute("SELECT bp.IdBursaOp, bp.IdOP, p.Valoare FROM Burse_Opuri bp JOIN TZ_OPuri p ON p.IdOP = bp.IdOP "
                        "WHERE bp.IdBursa = %s AND p.IdOper = %s FOR UPDATE", (id_bursa, id_oper))
         legatura = cursor.fetchone()
         if legatura is None:
@@ -114,8 +114,8 @@ def _scoate_din_plata(cursor, id_oper, scoase, suma_scoasa, copii):
         motiv = NoteC.motiv_blocare(cursor, legatura["IdOP"])
         if motiv:
             raise refuz(motiv + " Bursa nu se mai poate scoate din plată.")
-        cursor.execute("DELETE FROM TZ_BurseOpuri WHERE IdBursaOp = %s", (legatura["IdBursaOp"],))
-        cursor.execute("SELECT COUNT(*) AS N FROM TZ_BurseOpuri WHERE IdOP = %s", (legatura["IdOP"],))
+        cursor.execute("DELETE FROM Burse_Opuri WHERE IdBursaOp = %s", (legatura["IdBursaOp"],))
+        cursor.execute("SELECT COUNT(*) AS N FROM Burse_Opuri WHERE IdOP = %s", (legatura["IdOP"],))
         if int(cursor.fetchone()["N"]) == 0:
             cursor.execute("DELETE FROM TZ_PlatiFacturi WHERE IdOP = %s", (legatura["IdOP"],))
             cursor.execute("DELETE FROM TZ_OPuri WHERE IdOP = %s", (legatura["IdOP"],))
@@ -126,7 +126,7 @@ def _scoate_din_plata(cursor, id_oper, scoase, suma_scoasa, copii):
     nou = _scade(cursor, id_oper, suma_scoasa)
     cursor.execute("UPDATE TZ_PlatiFacturi SET ValoarePlata = %s WHERE IdPlata = %s", (nou, id_oper))
     cursor.execute("UPDATE TZ_PlatiFacturi SET Diferenta = ValoareFactura - Platit WHERE IdPlata = %s", (id_oper,))
-    cursor.execute("DELETE FROM TZ_BurseOper WHERE IdOper = %s AND Tip = 'P' AND IdBursa IN (" + _marks(len(scoase)) + ")", (id_oper, *scoase))
+    cursor.execute("DELETE FROM Burse_Oper WHERE IdOper = %s AND Tip = 'P' AND IdBursa IN (" + _marks(len(scoase)) + ")", (id_oper, *scoase))
 
 
 def elimina_burse(cursor, user, c):
@@ -158,13 +158,13 @@ def elimina_burse(cursor, user, c):
             cursor.execute("SELECT COUNT(*) AS N FROM TZ_PlatiFacturi WHERE IdEvidentiere = %s", (id_oper,))
             if int(cursor.fetchone()["N"]):
                 raise refuz("Evidențierea mai este plătită pentru alte burse: scoateți întâi plata acestora.")
-            cursor.execute("DELETE FROM TZ_BurseOper WHERE IdOper = %s", (id_oper,))
+            cursor.execute("DELETE FROM Burse_Oper WHERE IdOper = %s", (id_oper,))
             NoteC.sterge_operatie(cursor, id_oper)
             _curata(cursor, documente[id_oper])
             evidente_sterse += 1
         else:
             nou = _scade(cursor, id_oper, sum((copii[i]["Suma"] for i in scoase_aici), Decimal(0)))
             cursor.execute("UPDATE TZ_PlatiFacturi SET ValoareFactura = %s, Diferenta = %s - Platit WHERE IdEvidentiere = %s", (nou, nou, id_oper))
-            cursor.execute("DELETE FROM TZ_BurseOper WHERE IdOper = %s AND Tip = 'E' AND IdBursa IN (" + _marks(len(scoase_aici)) + ")", (id_oper, *scoase_aici))
+            cursor.execute("DELETE FROM Burse_Oper WHERE IdOper = %s AND Tip = 'E' AND IdBursa IN (" + _marks(len(scoase_aici)) + ")", (id_oper, *scoase_aici))
     logger.info("[avacont.burse] eliminare: %d burse, %d plati si %d evidente sterse", len(scoase), plati_sterse, evidente_sterse)
     return {"eliminate": len(scoase), "plati_sterse": plati_sterse, "evidente_sterse": evidente_sterse}

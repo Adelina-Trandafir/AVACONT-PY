@@ -86,7 +86,8 @@ WHAT IS DELIBERATELY NOT PORTED
 - the staging chain and the `stg_*` tables (decision D1);
 - `frmFX_DDF_PRTSCR` / `FX_DDF_REV_PRT` (decision D17, retired);
 - the salaries branch: `frmFX_DDF_STATE`, `IdSalariiS`, `tmpFX_Salarii` and the post-save
-  `SalariiH` updates (decision D14). `FX_DDF.Salarii` rides along as a plain flag;
+  `SalariiH` updates (decision D14). Slice 0131: `FX_DDF.Salarii` and `FX_Angajamente.Salarii`
+  are no longer read or written; the type of the angajament is `FX_Angajamente.IdTip`;
   `FX_DDF.IdSalarii` is not written;
 - `Save_ParteneriAng` / `qFX_Ang_Part` (decision D15) -- it wrote to `ParteneriAng IN A`, an
   external Access database with no MariaDB counterpart;
@@ -122,6 +123,7 @@ from .ddf_stare import STAGE_NOT_SENT, are_stare_trimitere
 from .marcaj import LOCK_IDREV, consuma_lacatul, id_marcaj_utilizabil, idrev_tinut
 from .marcaj_motiv import LUNGIME_DESC_SCURTA, propune_motiv
 from .rezervari_legaturi import cheie_rezervare
+from .tipuri_angajament import TipInvalid, citeste_id_tip, scrie_id_tip
 
 logger = logging.getLogger(__name__)
 
@@ -305,7 +307,7 @@ def _lista(sarcina: dict, cheie: str) -> list:
 # lookup is by `CodAngajament` already; what matters is that `LIMIT 1` is NOT enough on its
 # own when a document has two CUAL rows, so the caller is told when that happens.
 _SQL_DDF_DUPA_COD = (
-    "SELECT IDDF, CUAL, CodAngajament, Comp, Salarii, DataCreare, DC, Program, DataDef, "
+    "SELECT IDDF, CUAL, CodAngajament, Comp, DataCreare, DC, Program, DataDef, "
     "       Incarcat, Preluat, Buget, Manual, ObiectDDF, Stare, PartAng, CodFiscal, "
     "       NumePartener "
     "  FROM FX_DDF WHERE CodAngajament = %s ORDER BY IDDF, CUAL"
@@ -313,7 +315,7 @@ _SQL_DDF_DUPA_COD = (
 
 _SQL_ANGAJAMENT = (
     "SELECT CodAngajament, IDDF, DataCreare, DataDefinitivare, Descriere, Stare, DC, "
-    "       Incarcat, Preluat, Salarii "
+    "       Incarcat, Preluat "
     "  FROM FX_Angajamente WHERE CodAngajament = %s"
 )
 
@@ -350,7 +352,6 @@ def _antet_din_ddf(rand: dict, nou: bool) -> dict:
         "cual": _int0(rand.get("CUAL")),
         "cod_angajament": _txt(rand.get("CodAngajament")),
         "comp": _txt(rand.get("Comp")),
-        "salarii": _bool(rand.get("Salarii")),
         "data_creare": _iso_zi(rand.get("DataCreare")),
         "dc": _txt(rand.get("DC")),
         "program": _txt(rand.get("Program")),
@@ -645,7 +646,6 @@ def post_ddf_genereaza():
                 # (Access read `Oper`, a linked table that did not migrate). The operator
                 # picks it from previous documents or types a new one; see `/comp`.
                 "comp": "",
-                "salarii": _bool(angajament.get("Salarii")),
                 "data_creare": _iso_zi(angajament.get("DataCreare")),
                 "dc": dc,
                 # Slice 0114-27 (operator, 23.10.2026): from the SS of the indicators (01A -> 0000002510,
@@ -679,6 +679,8 @@ def post_ddf_genereaza():
                 # Access carries CodFiscal / NumePartener forward only when PartAng is set.
                 antet["cod_fiscal"] = ""
                 antet["nume_partener"] = ""
+
+        antet["id_tip"] = citeste_id_tip(cursor, db_name, cod)   # slice 0131
 
         # ---- the lines ---------------------------------------------------------------
         sursa = _alege_sursa(cursor, cod)
@@ -1103,8 +1105,10 @@ def get_ddf_draft(iddf, idrev):
                 "Tabela FX_DDF_REV_ATT_IMG nu există pe această bază, deci fișierele atașate "
                 "nu se pot citi sau salva. Rulați sql/0051_ddf_rev_att_img.sql.")
 
+        antet = _antet_din_ddf(cap, nou=False)
+        antet["id_tip"] = citeste_id_tip(cursor, db_name, cod)   # slice 0131
         raspuns = {
-            "antet": _antet_din_ddf(cap, nou=False),
+            "antet": antet,
             "revizie": {
                 "idrev": _int0(rev.get("IDREV")),
                 "iddf": _int0(rev.get("IDDF")),
@@ -1974,8 +1978,8 @@ def _scrie_graf(cursor, sarcina: dict, token: str) -> dict:
         cursor.execute(
             "INSERT INTO FX_Angajamente "
             "  (CodAngajament, DataCreare, DataDefinitivare, Descriere, Stare, DC, "
-            "   Incarcat, Preluat, Salarii) "
-            "VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s) "
+            "   Incarcat, Preluat) "
+            "VALUES (%s, %s, %s, %s, %s, %s, %s, %s) "
             "ON DUPLICATE KEY UPDATE Descriere = VALUES(Descriere), Stare = VALUES(Stare)",
             (cod,
              _zi_ceruta(antet.get("data_creare"), "data_creare"),
@@ -1984,8 +1988,7 @@ def _scrie_graf(cursor, sarcina: dict, token: str) -> dict:
              _txt(antet.get("stare")) or "MANUAL",
              dc,
              1 if antet.get("incarcat") else 0,
-             1 if antet.get("preluat") else 0,
-             1 if antet.get("salarii") else 0))
+             1 if antet.get("preluat") else 0))
 
         for a in linii_a:
             cod_ai = f"{cod}-{_txt(a.get('cod_indicator'))}"
@@ -2013,12 +2016,11 @@ def _scrie_graf(cursor, sarcina: dict, token: str) -> dict:
                          LOCK_TIP_CUAL, dc, cod, cual, token)
         cursor.execute(
             "INSERT INTO FX_DDF "
-            "  (CodAngajament, CUAL, Comp, Salarii, DataCreare, DC, Program, DataDef, "
+            "  (CodAngajament, CUAL, Comp, DataCreare, DC, Program, DataDef, "
             "   Incarcat, Preluat, Buget, Manual, ObiectDDF, Stare, PartAng, CodFiscal, "
             "   NumePartener) "
-            "VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)",
+            "VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)",
             (cod, cual, _txt(antet.get("comp")),
-             1 if antet.get("salarii") else 0,
              _zi_ceruta(antet.get("data_creare"), "data_creare"),
              dc, _txt(antet.get("program")),
              _zi_ceruta(antet.get("data_def"), "data_def"),
@@ -2036,12 +2038,11 @@ def _scrie_graf(cursor, sarcina: dict, token: str) -> dict:
         # never changed on an existing document, which is exactly why no lock is taken for it.
         cursor.execute(
             "UPDATE FX_DDF SET "
-            "  Comp = %s, Salarii = %s, DataCreare = %s, Program = %s, DataDef = %s, "
+            "  Comp = %s, DataCreare = %s, Program = %s, DataDef = %s, "
             "  Incarcat = %s, Preluat = %s, Buget = %s, ObiectDDF = %s, Stare = %s, "
             "  PartAng = %s, CodFiscal = %s, NumePartener = %s "
             "WHERE IDDF = %s AND CUAL = %s",
             (_txt(antet.get("comp")),
-             1 if antet.get("salarii") else 0,
              _zi_ceruta(antet.get("data_creare"), "data_creare"),
              _txt(antet.get("program")),
              _zi_ceruta(antet.get("data_def"), "data_def"),
@@ -2293,14 +2294,17 @@ def _scrie_graf(cursor, sarcina: dict, token: str) -> dict:
     # replaces Access's `ModNume` gate). ObiectDDF is varchar(500) and Descriere is
     # varchar(255), so the value is truncated HERE, explicitly, rather than by MariaDB.
     cursor.execute(
-        "UPDATE FX_Angajamente SET IDDF = %s, Incarcat = %s, Preluat = %s, Salarii = %s, "
+        "UPDATE FX_Angajamente SET IDDF = %s, Incarcat = %s, Preluat = %s, "
         "       Descriere = %s WHERE CodAngajament = %s",
         (iddf,
          1 if antet.get("incarcat") else 0,
          1 if antet.get("preluat") else 0,
-         1 if antet.get("salarii") else 0,
          obiect[:LUNGIME_DESCRIERE_ANGAJAMENT],
          cod))
+    try:
+        scrie_id_tip(cursor, g.session.db_name, cod, antet)   # slice 0131
+    except TipInvalid as e:
+        raise DateInvalide(str(e))
 
     # The SalariiH update from the same Access block is NOT ported (decision D14).
 

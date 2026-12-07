@@ -103,7 +103,7 @@ def _sabloane(cursor, id_subunitate=None):
     """{(Cheie, SS): {'E': [template], 'P': [template]}} for the templates of type M; with `id_subunitate`, only the templates of that subunit (as in Access, nothing is common).
     SS = the sector+source of the subunit of the template (a journal has none, slice AV04-01)."""
     cursor.execute("SELECT s.IdSablon, s.Fel, s.Explicatie, s.FelOP, s.Cheie, s.Compartiment, j.Cod AS Jurnal, u.SursaSector "
-                   "FROM TZ_SablonOperatii s JOIN TZ_Jurnale j ON j.IdJurnal = s.IdJurnal JOIN TZ_Subunitati u ON u.IdSubunitate = s.IdSubunitate "
+                   "FROM Sablon_Operatii s JOIN TZ_Jurnale j ON j.IdJurnal = s.IdJurnal JOIN TZ_Subunitati u ON u.IdSubunitate = s.IdSubunitate "
                    "WHERE s.Tip = 'M' AND s.Fel IN ('E', 'P') AND s.Cheie IS NOT NULL AND (%s IS NULL OR s.IdSubunitate = %s) ORDER BY s.Explicatie, s.IdSablon",
                    (id_subunitate, id_subunitate))
     index = {}

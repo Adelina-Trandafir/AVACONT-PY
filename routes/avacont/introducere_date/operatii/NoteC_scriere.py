@@ -114,7 +114,7 @@ def document_si_operatie(cursor, sid, an, id_nota, numar, data, fel_document, fe
 def sterge_operatie(cursor, id_oper):
     """Deletes one operation WITHOUT an order of payment (an operation with an order goes through NoteC.sterge_plata): its allocations as a payment,
     its link to the received invoice (the invoice can be booked again), its lines and the operation. The document and the note: curata_goale."""
-    cursor.execute("DELETE FROM TZ_BurseOper WHERE IdOper = %s", (id_oper,))   # AV20-10: the scholarship rows of the operation become not operated
+    cursor.execute("DELETE FROM Burse_Oper WHERE IdOper = %s", (id_oper,))   # AV20-10: the scholarship rows of the operation become not operated
     cursor.execute("DELETE FROM TZ_PlatiFacturi WHERE IdPlata = %s", (id_oper,))
     cursor.execute("DELETE FROM EF_PrimiteOperatii WHERE IdOperatie = %s", (id_oper,))
     cursor.execute("DELETE FROM TZ_Debit WHERE IdOper = %s", (id_oper,))
@@ -200,7 +200,7 @@ def salveaza_plata(cursor, date_plata, *, operatii=None, e_facturi=None):
 
 def sablonul(cursor, id_sablon, forma, faza):
     """(template header, its line for the form of the classification) or a refusal. faza = «evidențiere» / «plată» (only for the message)."""
-    cursor.execute("SELECT IdSablon, IdJurnal, Explicatie, Compartiment, FelOP FROM TZ_SablonOperatii WHERE IdSablon = %s", (id_sablon,))
+    cursor.execute("SELECT IdSablon, IdJurnal, Explicatie, Compartiment, FelOP FROM Sablon_Operatii WHERE IdSablon = %s", (id_sablon,))
     sablon = cursor.fetchone()
     linii = NoteC.linii_sablon(cursor, id_sablon, forma) if sablon is not None else []
     if sablon is None or not linii:

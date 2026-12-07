@@ -24,7 +24,7 @@ def _marcaje(valori):
 
 def antet_salvat(cursor, id_stat, blocheaza=False):
     """The saved header, or a refusal."""
-    cursor.execute("SELECT IdSalariiH, IdSubunitate, ClsfF, An, Luna, Explicatie, Zecimale FROM TZ_Salarii WHERE IdSalariiH = %s"
+    cursor.execute("SELECT IdSalariiH, IdSubunitate, ClsfF, An, Luna, Explicatie, Zecimale FROM Salarii WHERE IdSalariiH = %s"
                    + (" FOR UPDATE" if blocheaza else ""), (id_stat,))
     r = cursor.fetchone()
     if r is None:
@@ -75,11 +75,11 @@ def _sablon(cursor, id_subunitate, ids_salvate):
     if ids_salvate:
         conditie = "(" + conditie + " OR IDS IN (" + _marcaje(ids_salvate) + "))"
         valori += sorted(ids_salvate)
-    cursor.execute("SELECT IDS, IdSubunitate, Clasificatie, Explicatie, ContDebit, ContCredit, IdPartDebit, IdPartCredit FROM TZ_SablonSalarii "
+    cursor.execute("SELECT IDS, IdSubunitate, Clasificatie, Explicatie, ContDebit, ContCredit, IdPartDebit, IdPartCredit FROM Sablon_Salarii "
                    "WHERE " + conditie + " ORDER BY Clasificatie, IDS", valori)
     articole = {r["IDS"]: dict(r, linii=[]) for r in cursor.fetchall()}
     if articole:
-        cursor.execute("SELECT IDL, IDS, Tip, IDLVA, Ordine, Explicatie, ContDebit, ContCredit, IdPartDebit, IdPartCredit, EsteCM FROM TZ_SablonSalariiLinie "
+        cursor.execute("SELECT IDL, IDS, Tip, IDLVA, Ordine, Explicatie, ContDebit, ContCredit, IdPartDebit, IdPartCredit, EsteCM FROM Sablon_SalariiLinie "
                        "WHERE IDS IN (" + _marcaje(articole) + ") ORDER BY IDS, Tip, Ordine, IDL", list(articole))
         for r in cursor.fetchall():
             articole[r["IDS"]]["linii"].append(r)
@@ -103,11 +103,11 @@ _SQL_CONTURI = ("JOIN TZ_PlanCont pd ON pd.IdCont = r.IdContDebit JOIN TZ_PlanCo
 def _salvate(cursor, id_stat):
     """({IDS: ANG row}, {IdSalarii: [line rows]}) of a saved pay roll."""
     cursor.execute("SELECT r.IdSalarii, r.IDS, r.IdClsf, c.Clsf, c.ClsfF, c.ClsfE, r.Explicatie, r.IdContDebit, r.IdPartDebit, r.IdContCredit, "
-                   "r.IdPartCredit, r.Suma, " + _SQL_PARTI + " FROM TZ_Salarii_Stat r JOIN Clasificatii c ON c.IDClsf = r.IdClsf " + _SQL_CONTURI
+                   "r.IdPartCredit, r.Suma, " + _SQL_PARTI + " FROM Salarii_Stat r JOIN Clasificatii c ON c.IDClsf = r.IdClsf " + _SQL_CONTURI
                    + "WHERE r.IdSalariiH = %s ORDER BY c.Clsf, r.IdSalarii", (id_stat,))
     ang = {r["IDS"]: r for r in cursor.fetchall()}
     cursor.execute("SELECT r.IdSalariiLinie, r.IdSalarii, r.IDL, r.Fel, r.IDLVA, r.Explicatie, r.IdContDebit, r.IdPartDebit, r.IdContCredit, "
-                   "r.IdPartCredit, r.EsteCM, r.Suma, r.Ordine, " + _SQL_PARTI + " FROM TZ_Salarii_Stat_Linii r JOIN TZ_Salarii_Stat h "
+                   "r.IdPartCredit, r.EsteCM, r.Suma, r.Ordine, " + _SQL_PARTI + " FROM Salarii_Stat_Linii r JOIN Salarii_Stat h "
                    "ON h.IdSalarii = r.IdSalarii " + _SQL_CONTURI + "WHERE h.IdSalariiH = %s ORDER BY r.IdSalarii, r.Ordine, r.IdSalariiLinie", (id_stat,))
     linii = {}
     for r in cursor.fetchall():

@@ -9,7 +9,7 @@ ALL OR NOTHING (operator, 02.12.2026): a single row with a wrong CNP, IBAN or am
 refusal lists every wrong row (sheet, Excel row, column, value, why) so the operator corrects the file and imports it again.
 
 What is written (one transaction, the caller's):
-  * the month (TZ_BurseLuni) when the subunit does not have it yet;
+  * the month (Burse_Luni) when the subunit does not have it yet;
   * the bank of every sheet: the one named by `idbanca`, else the one with the sheet's name, else a new one; the partner and the convention chosen on the sheet are
     set on it (decision D4);
   * the rows that are NOT already there: the fingerprint of a row (burse_reguli.amprenta) is counted in the file and in the month; a fingerprint with N rows in
@@ -106,11 +106,11 @@ def _nr_crt(valoare):
 
 
 def _luna(cursor, sid, an, luna):
-    cursor.execute("SELECT IdLuna FROM TZ_BurseLuni WHERE IdSubunitate = %s AND An = %s AND Luna = %s ORDER BY IdLuna LIMIT 1", (sid, an, luna))
+    cursor.execute("SELECT IdLuna FROM Burse_Luni WHERE IdSubunitate = %s AND An = %s AND Luna = %s ORDER BY IdLuna LIMIT 1", (sid, an, luna))
     existenta = cursor.fetchone()
     if existenta is not None:
         return existenta["IdLuna"], False
-    cursor.execute("INSERT INTO TZ_BurseLuni (IdSubunitate, An, Luna) VALUES (%s, %s, %s)", (sid, an, luna))
+    cursor.execute("INSERT INTO Burse_Luni (IdSubunitate, An, Luna) VALUES (%s, %s, %s)", (sid, an, luna))
     return cursor.lastrowid, True
 
 
@@ -124,20 +124,20 @@ def _banca(cursor, sid, foaie, nume):
     conventie = 1 if foaie.get("conventie") is True else 0
     id_banca = foaie.get("idbanca")
     if id_banca is not None:
-        cursor.execute("SELECT IdBanca, Banca FROM TZ_BurseBanci WHERE IdBanca = %s AND IdSubunitate = %s", (id_banca, sid))
+        cursor.execute("SELECT IdBanca, Banca FROM Burse_Banci WHERE IdBanca = %s AND IdSubunitate = %s", (id_banca, sid))
     else:
         denumire = _text(foaie.get("banca")) or nume
-        cursor.execute("SELECT IdBanca, Banca FROM TZ_BurseBanci WHERE IdSubunitate = %s AND Banca = %s ORDER BY IdBanca LIMIT 1", (sid, denumire))
+        cursor.execute("SELECT IdBanca, Banca FROM Burse_Banci WHERE IdSubunitate = %s AND Banca = %s ORDER BY IdBanca LIMIT 1", (sid, denumire))
     banca = cursor.fetchone()
     if banca is None:
         if id_banca is not None:
             raise ImportEroare("Banca aleasă pentru foaia «%s» nu există în subunitate." % nume)
-        cursor.execute("INSERT INTO TZ_BurseBanci (IdSubunitate, Banca, IdPartener, Conventie) VALUES (%s, %s, %s, %s)", (sid, denumire, id_partener, conventie))
+        cursor.execute("INSERT INTO Burse_Banci (IdSubunitate, Banca, IdPartener, Conventie) VALUES (%s, %s, %s, %s)", (sid, denumire, id_partener, conventie))
         return cursor.lastrowid, denumire
     if id_partener is not None:
-        cursor.execute("UPDATE TZ_BurseBanci SET IdPartener = %s, Conventie = %s WHERE IdBanca = %s", (id_partener, conventie, banca["IdBanca"]))
+        cursor.execute("UPDATE Burse_Banci SET IdPartener = %s, Conventie = %s WHERE IdBanca = %s", (id_partener, conventie, banca["IdBanca"]))
     else:
-        cursor.execute("UPDATE TZ_BurseBanci SET Conventie = %s WHERE IdBanca = %s", (conventie, banca["IdBanca"]))
+        cursor.execute("UPDATE Burse_Banci SET Conventie = %s WHERE IdBanca = %s", (conventie, banca["IdBanca"]))
     return banca["IdBanca"], banca["Banca"]
 
 
@@ -146,7 +146,7 @@ def importa(cursor, cerere):
     randuri, zero = verifica(cerere)
     sid, an, luna = cerere["sid"], cerere["an"], cerere["luna"]
     id_luna, luna_noua = _luna(cursor, sid, an, luna)
-    cursor.execute("SELECT AmprentaRand, COUNT(*) AS N FROM TZ_BurseCopii WHERE IdLuna = %s AND AmprentaRand IS NOT NULL GROUP BY AmprentaRand", (id_luna,))
+    cursor.execute("SELECT AmprentaRand, COUNT(*) AS N FROM Burse_Copii WHERE IdLuna = %s AND AmprentaRand IS NOT NULL GROUP BY AmprentaRand", (id_luna,))
     in_luna = Counter({r["AmprentaRand"]: r["N"] for r in cursor.fetchall()})
     in_fisier = Counter(r["amprenta"] for _, r in randuri)
     de_sarit = Counter({a: min(in_luna[a], n) for a, n in in_fisier.items()})   # the first rows of a fingerprint are the ones already there
@@ -162,7 +162,7 @@ def importa(cursor, cerere):
                 de_sarit[r["amprenta"]] -= 1
                 deja += 1
                 continue
-            cursor.execute("INSERT INTO TZ_BurseCopii (IdLuna, IdBanca, NrCrt, NumeCopil, NumeTitular, ContIBAN, CNP, Suma, Explicatie, AmprentaRand) "
+            cursor.execute("INSERT INTO Burse_Copii (IdLuna, IdBanca, NrCrt, NumeCopil, NumeTitular, ContIBAN, CNP, Suma, Explicatie, AmprentaRand) "
                            "VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s)",
                            (id_luna, id_banca, _nr_crt(r["nrcrt"]), r["copil"], r["titular"], r["iban"], r["cnp"], r["suma"], r["explicatie"], r["amprenta"]))
             noi += 1

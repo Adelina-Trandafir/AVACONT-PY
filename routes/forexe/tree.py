@@ -105,7 +105,9 @@ _REZERVARI_GRESITE = (
 #   AreOrd      : lantul angajament -> DDF -> ORD (FX_ORD.IDDF = FX_DDF.IDDF).
 _SELECT = (
     "SELECT a.CodAngajament, a.IDDF, a.Descriere, a.Stare, a.DataCreare, "
-    "a.DataDefinitivare, a.Incarcat, a.Preluat, a.Salarii, a.ASCUNS, "
+    "a.DataDefinitivare, a.Incarcat, a.Preluat, a.ASCUNS, "
+    # Slice 0131: the type of the angajament and its name; literal NULLs where sql/0131 has not reached the unit.
+    "{id_tip} AS IdTip, {tip_den} AS TipAngajament, "
     # Slice 0100: when the last FOREXE download of the angajament was saved. The column comes
     # from sql/0100_fx_angajamente_data_actualizare.sql; where it is not applied yet, _sql()
     # puts a literal NULL here (every angajament then reads as «never updated»).
@@ -227,7 +229,16 @@ _SQL_ALIAS_COLUMN = ("SELECT COUNT(*) FROM information_schema.COLUMNS "
                      "AND COLUMN_NAME = 'Alias'")
 
 
-def _sql(has_note_tables: bool, has_data_actualizare: bool = True, has_alias: bool = True, has_primite: bool = True) -> str:
+# Slice 0131: the type columns, in their two shapes (see _SELECT).
+_ID_TIP = "a.IdTip"
+_TIP_DEN = "(SELECT t.Denumire FROM AVACONT_COMUN.FX_TipAngajament t WHERE t.IdTip = a.IdTip)"
+_SQL_ID_TIP_COLUMN = ("SELECT COUNT(*) FROM information_schema.COLUMNS "
+                      "WHERE TABLE_SCHEMA = %s AND TABLE_NAME = 'FX_Angajamente' "
+                      "AND COLUMN_NAME = 'IdTip'")
+
+
+def _sql(has_note_tables: bool, has_data_actualizare: bool = True, has_alias: bool = True, has_primite: bool = True,
+         has_id_tip: bool = True) -> str:
     """The tree query, with AreNoteCab read from the notes table only where it exists, and
     DataActualizare only where its column was added (slice 0100)."""
     are_note_cab = _ARE_NOTE_CAB if has_note_tables else _NO_NOTE_CAB
@@ -235,7 +246,9 @@ def _sql(has_note_tables: bool, has_data_actualizare: bool = True, has_alias: bo
     return (_SELECT.replace("{are_note_cab}", are_note_cab)
             .replace("{are_primite}", _ARE_PRIMITE if has_primite else _NO_PRIMITE)
             .replace("{data_actualizare}", data_act)
-            .replace("{alias}", _ALIAS if has_alias else _NO_ALIAS) + _WHERE + _ORDER)
+            .replace("{alias}", _ALIAS if has_alias else _NO_ALIAS)
+            .replace("{id_tip}", _ID_TIP if has_id_tip else "NULL")
+            .replace("{tip_den}", _TIP_DEN if has_id_tip else "NULL") + _WHERE + _ORDER)
 
 
 _SQL = _sql(True)
@@ -259,7 +272,7 @@ def get_tree():
 
     Query: an (obligatoriu, intreg), ss (obligatoriu; "*" = all sources, slice 0777), include_hidden (0/1, implicit 0).
     Returneaza { db_name, count, rows: [ {CodAngajament, IDDF, Descriere, Stare,
-    DataCreare, DataDefinitivare, Incarcat, Preluat, Salarii, Ascuns, DataActualizare, Surse, DataAngajamentNou,
+    DataCreare, DataDefinitivare, Incarcat, Preluat, IdTip, TipAngajament, Ascuns, DataActualizare, Surse, DataAngajamentNou,
     AreIndicatori, AreIstoric, AreRevizii, AreRezervari, AreReceptii, ArePlati,
     AreDDF, ArePartener, AreOrd, AreExtrase, AreNoteCab, Alias, LantNeinchis,
     RezervariGresite, LegaturiGresite, ProgramGresit, ReceptiiNepotrivite}, ... ] }.
@@ -298,7 +311,9 @@ def get_tree():
         has_alias = int(cursor.fetchone()[0] or 0) > 0
         cursor.execute(_SQL_PRIMITE_TABLES, (db_name,))
         has_primite = int(cursor.fetchone()[0] or 0) == 3
-        cursor.execute(_sql(has_note_tables, has_data_actualizare, has_alias, has_primite),
+        cursor.execute(_SQL_ID_TIP_COLUMN, (db_name,))
+        has_id_tip = int(cursor.fetchone()[0] or 0) > 0
+        cursor.execute(_sql(has_note_tables, has_data_actualizare, has_alias, has_primite, has_id_tip),
                        (an, an, all_ss, ss, include_hidden))
         # The tree rows are read to the end FIRST: a second query on the same connection while this cursor still
         # holds unread rows fails ("Unread result found").
@@ -312,7 +327,7 @@ def get_tree():
         receptii_nepotrivite = gaseste_receptii_nepotrivite(conn.cursor(dictionary=True))
         rows = []
         for (cod, iddf, descriere, stare, data_creare, data_def, incarcat, preluat,
-             salarii, ascuns, data_actualizare, surse, data_ang_nou, are_indicatori, are_istoric, are_revizii,
+             ascuns, id_tip, tip_angajament, data_actualizare, surse,data_ang_nou, are_indicatori, are_istoric, are_revizii,
              are_rezervari, are_receptii, are_plati, are_ddf, are_partener,
              are_ord, are_extrase, are_note_cab, are_primite, alias, lant_neinchis,
              rezervari_gresite) in randuri_arbore:
@@ -325,7 +340,8 @@ def get_tree():
                 "DataDefinitivare": data_def.isoformat() if data_def is not None else None,
                 "Incarcat": bool(incarcat),
                 "Preluat": bool(preluat),
-                "Salarii": bool(salarii),
+                "IdTip": id_tip,
+                "TipAngajament": tip_angajament,
                 "Ascuns": bool(ascuns),
                 "Surse": surse,
                 # Slice 0100: when the last download was saved; None = none since the column exists.

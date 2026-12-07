@@ -1,16 +1,23 @@
-"""Accounting wipe for the private KBotAdmin CLI: empties every TZ_ table of ONE unit database and the links of the received invoices to
+"""Accounting wipe for the private KBotAdmin CLI: empties every accounting table (TZ_, Burse_, Sablon_, Salarii) of ONE unit database and the links of the received invoices to
 their operations (EF_PrimiteOperatii), so the accounting data can be migrated again from the start.
 
-WRITES, IRREVERSIBLE. The targets are a fixed prefix (`TZ_`) plus ONE named EF_ table, and every target is checked against that rule again right before it is
+WRITES, IRREVERSIBLE. The targets are fixed prefixes (`TZ_`, `Burse_`, `Sablon_`, `Salarii_`) plus the table `Salarii` and ONE named EF_ table, and every target is checked against that rule again right before it is
 emptied. The structure stays; only rows go. Nothing else is touched: Parteneri, Clasificatii, FX_, AD_, VC_ and the other EF_ tables (the received invoices
-themselves, their lines and messages) stay. The only table outside TZ_ with a foreign key into a TZ_ table is EF_PrimiteOperatii (IdOperatie -> TZ_Oper, AV22-01) and it is
-emptied here too, so nothing is left pointing at a deleted row.
+themselves, their lines and messages) stay. The scholarship, template and payroll tables hold foreign keys into TZ_ tables (and TZ_Oper / TZ_Documente into them), and so does
+EF_PrimiteOperatii (IdOperatie -> TZ_Oper, AV22-01); all of them are emptied here, so nothing is left pointing at a deleted row.
 The operator must type the database name as the confirmation (the command's typed value), checked here and not only in the client.
 """
 from routes.admin_cli.admin_common import AdminError, _exec, _journal, _q, _rows
 
 TITLE = "Golire date contabile"
 TZ_PREFIX = "TZ_"
+# The scholarship tables (AV20-15). Left full, their rows would point at the NEW operations and orders of the next migration (TRUNCATE restarts the ids).
+BURSE_PREFIX = "Burse_"
+# The templates (AV01-21) and the payroll (AV03-13), renamed out of TZ_. The payroll header is the table named like its group, without «_».
+TEMPLATE_PREFIX = "Sablon_"
+PAYROLL_PREFIX = "Salarii_"
+PAYROLL_TABLE = "Salarii"
+ACCOUNTING_PREFIXES = (TZ_PREFIX, BURSE_PREFIX, TEMPLATE_PREFIX, PAYROLL_PREFIX)
 # The links of the received invoices to their accounting operations (booked in K-BOT or imported from Access): without the operations they point at nothing.
 # The E-Factura import of Access puts the Access links back (it adds the links of invoices that already exist).
 EF_TABLES = ("EF_PrimiteOperatii",)
@@ -19,7 +26,7 @@ REFUSED_DATABASES = ("avacont_sursa", "avacont_comun")
 
 
 def _is_target(table):
-    return table.startswith(TZ_PREFIX) or table in EF_TABLES
+    return table.startswith(ACCOUNTING_PREFIXES) or table == PAYROLL_TABLE or table in EF_TABLES
 
 
 def _targets(conn, db):
@@ -46,7 +53,7 @@ def wipe(conn, db, param, block):
     before = {t: _count(conn, t) for t in targets}
     done = []
     try:
-        # TRUNCATE is DDL (it commits by itself and resets AUTO_INCREMENT, which a new migration wants); the TZ_ tables reference each other,
+        # TRUNCATE is DDL (it commits by itself and resets AUTO_INCREMENT, which a new migration wants); the target tables reference each other,
         # so the checks are off for this session and back on afterwards.
         _exec(conn, "SET SESSION FOREIGN_KEY_CHECKS=0")
         for table in targets:
@@ -62,18 +69,20 @@ def wipe(conn, db, param, block):
     left = {t: _count(conn, t) for t in targets}
     total = sum(before.values())
     problems = [t for t in targets if left[t]]
-    _journal_wipe(conn, db, "OK", "%d tabele golite (%d TZ_, %d EF_), %d randuri sterse; au ramas randuri in: %s"
-                  % (len(targets), sum(1 for t in targets if t.startswith(TZ_PREFIX)), sum(1 for t in targets if not t.startswith(TZ_PREFIX)), total,
+    _journal_wipe(conn, db, "OK", "%d tabele golite (%d TZ_, %d Burse_, %d Sablon_, %d Salarii, %d EF_), %d randuri sterse; au ramas randuri in: %s"
+                  % (len(targets), sum(1 for t in targets if t.startswith(TZ_PREFIX)), sum(1 for t in targets if t.startswith(BURSE_PREFIX)),
+                     sum(1 for t in targets if t.startswith(TEMPLATE_PREFIX)), sum(1 for t in targets if t == PAYROLL_TABLE or t.startswith(PAYROLL_PREFIX)),
+                     sum(1 for t in targets if t in EF_TABLES), total,
                      ", ".join(problems) or "niciuna"))
     summary = block(db, TITLE, ["rezultat"],
                     [["%d tabele golite, %d randuri sterse din baza %s." % (len(targets), total, db)],
                      ["TOATE tabelele sunt goale." if not problems else "ATENTIE, au ramas randuri in: " + ", ".join(problems)]],
                     "Parteneri, Clasificatii, FX_, AD_, VC_ si restul tabelelor EF_ nu au fost atinse. Migrarea poate fi rulata din nou pe aceasta baza: "
-                    "Subunitati, Plan de conturi, Jurnale, Sabloane, Operatii, Plati; importul E-Factura din Access pune la loc legaturile facturilor.", raw=True)
+                    "Subunitati, Plan de conturi, Jurnale, Sabloane, Operatii, Plati, Burse; importul E-Factura din Access pune la loc legaturile facturilor.", raw=True)
     detail = block(db, TITLE + " - pe tabele", ["tabela", "randuri inainte", "randuri dupa"], [[t, str(before[t]), str(left[t])] for t in targets])
     return [summary, detail]
 
 
 def _journal_wipe(conn, db, result, details):
-    _journal(conn, "avacont_golire", db, "TZ_ + EF_PrimiteOperatii", details, result)
+    _journal(conn, "avacont_golire", db, "TZ_ + Burse_ + Sablon_ + Salarii + EF_PrimiteOperatii", details, result)
     conn.commit()
