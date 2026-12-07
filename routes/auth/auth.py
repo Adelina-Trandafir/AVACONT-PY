@@ -353,6 +353,18 @@ def auth_login():
     }), 200
 
 
+@auth_bp.route("/api/auth/session/robot", methods=["POST"])
+@require_session
+def auth_session_robot():
+    """Slice 0097-16: {"working": true} when the FOREXE robot starts, false when it ends or fails.
+    Two requests per run, no heartbeat; see session_store.set_hold."""
+    working = (request.get_json(silent=True) or {}).get("working")
+    if not isinstance(working, bool):
+        return json_response({"error": "Cerere incompletă."}, 400)
+    STORE.set_hold(g.session_token, working)
+    return jsonify({"ok": True})
+
+
 # ---------------------------------------------------------------------------
 # POST /api/auth/logout   (token)
 # ---------------------------------------------------------------------------
