@@ -9,6 +9,7 @@ keeps the note here, makes its PDF and uploads it into FOREXE.
 
     GET  /api/forexe/note-cab/pregatire
         -> 200 { "urmatorul_numar": 24, "an": 2026,
+                 "prefixe_cont": {"01": "23", "02": "24"},   (slice CAB0-01, from DefaSS/DefaSSS)
                  "angajamente": [ {"cod_angajament", "descriere",
                                    "indicatori": [ {"cod_indicator", "cod_ai", "ss", "clsf_sal",
                                                     "clsf", "denumire", "programe": [...]} ]} ] }
@@ -74,6 +75,15 @@ _SQL_ANGAJAMENTE = (
     " ORDER BY A.CodAngajament, I.CodIndicator"
 )
 _SQL_PROGRAME = f"SELECT SS, Program FROM {COMMON_DB}.DefaProgram ORDER BY ID"
+# Slice CAB0-01: the sector-source <-> treasury account nomenclature (the one extrase.py reads).
+_SQL_CONTURI_SS = (
+    f"SELECT S.SS, P.SSS FROM {COMMON_DB}.DefaSS S "
+    f"  JOIN {COMMON_DB}.DefaSSS P ON P.IDSS = S.IDSS "
+    " ORDER BY P.IDSSS"
+)
+# A sector-source («01A») and an EXPENSE account start the form accepts with 12 digits («23A»).
+_RE_SS = re.compile(r"^[0-9]{2}[A-Z]$")
+_RE_SSS_CHELTUIELI = re.compile(r"^(23|24|25|27|29)[A-M]$")
 _SQL_URMATOR = "SELECT COALESCE(MAX(NrNota), 0) + 1 AS N FROM FX_NoteCAB WHERE An = %s"
 _SQL_NUMERE = "SELECT NrNota FROM FX_NoteCAB WHERE An = %s ORDER BY NrNota"
 _SQL_ANGAJAMENT = "SELECT 1 FROM FX_Angajamente WHERE CodAngajament = %s LIMIT 1"
@@ -166,6 +176,25 @@ def _num(value):
     return float(value) if isinstance(value, Decimal) else value
 
 
+def _prefixe_cont(randuri) -> dict:
+    """
+    Sector («01») -> the two digits its expense account starts with («23»), from DefaSS/DefaSSS rows.
+    The source letter comes from each operation / indicator, so one row covers every source of the
+    sector. A sector the nomenclature gives two different starts is left out: nothing is picked.
+    """
+    gasite = {}
+    for r in randuri:
+        ss = str(r["SS"] or "").strip().upper()
+        sss = str(r["SSS"] or "").strip().upper()
+        if _RE_SS.match(ss) and _RE_SSS_CHELTUIELI.match(sss):
+            gasite.setdefault(ss[:2], set()).add(sss[:2])
+    for sector, prefixe in gasite.items():
+        if len(prefixe) > 1:
+            logger.warning("[forexe.note_cab] sector %s has several account starts in DefaSSS: %s",
+                           sector, sorted(prefixe))
+    return {sector: next(iter(p)) for sector, p in gasite.items() if len(p) == 1}
+
+
 @forexe_bp.route("/api/forexe/note-cab/pregatire", methods=["GET"])
 @require_session
 def get_note_cab_pregatire():
@@ -205,8 +234,10 @@ def get_note_cab_pregatire():
         urmator = int(cursor.fetchone()["N"])
         cursor.execute(_SQL_NUMERE, (an,))
         folosite = [int(r["NrNota"]) for r in cursor.fetchall()]
+        cursor.execute(_SQL_CONTURI_SS)
+        prefixe = _prefixe_cont(cursor.fetchall())
         return _json_utf8({"urmatorul_numar": urmator, "an": an, "numere_folosite": folosite,
-                           "angajamente": angajamente}, 200)
+                           "angajamente": angajamente, "prefixe_cont": prefixe}, 200)
     except Exception as e:
         logger.error("[forexe.note_cab] pregatire %s: %s", db_name, e, exc_info=True)
         return _json_utf8({"error": f"Eroare la citirea datelor pentru nota de corecție: {e}"}, 500)

@@ -1,6 +1,5 @@
-"""API autentificat pentru catalog, pontaj și deconturi, SLICE-SC01-02."""
+"""API autentificat pentru catalog, pontaj și deconturi, SLICE-SC01-02 / SC01-05."""
 
-import json
 import logging
 from datetime import date
 from functools import wraps
@@ -8,12 +7,13 @@ from functools import wraps
 from flask import g, request
 
 from routes.auth.guard import require_session
+from utils import persoane
 from utils.database import get_kbot_connection
 
 from ... import avacont_bp
 from ...common import json_utf8
 from ..operatii import NoteC
-from . import catalog, decont
+from . import catalog, decont, storage
 from .catalog import NavetaError
 
 
@@ -59,15 +59,23 @@ def selected_route():
             decont.required_text(request.args, "cod", 32))
 
 
+def json_body():
+    body = request.get_json(silent=True)
+    if not isinstance(body, dict):
+        raise NavetaError("Datele trimise lipsesc.")
+    return body
+
+
 @avacont_bp.get(ROOT + "/luni")
 @require_session
 @endpoint
 def months(p_conn, p_cursor, p_sid):
     year = integer_arg("an", 2000, 9998)
-    p_cursor.execute("SELECT MONTH(Luna) AS luna, Inchisa AS inchisa FROM NavetaCadre_Luni "
+    p_cursor.execute("SELECT MONTH(Luna) AS luna, Inchisa AS inchisa, HotarareCA AS hotarare FROM NavetaCadre_Luni "
                      "WHERE IdSubunitate = %s AND Luna >= %s AND Luna < %s ORDER BY Luna DESC",
                      (p_sid, date(year, 1, 1), date(year + 1, 1, 1)))
-    return [{"luna": row["luna"], "inchisa": bool(row["inchisa"])} for row in p_cursor.fetchall()]
+    return [{"luna": row["luna"], "inchisa": bool(row["inchisa"]), "hotarareCA": row["hotarare"] or ""}
+            for row in p_cursor.fetchall()]
 
 
 @avacont_bp.get(ROOT + "/persoane")
@@ -76,9 +84,31 @@ def months(p_conn, p_cursor, p_sid):
 def people(p_conn, p_cursor, p_sid):
     name = decont.required_text(request.args, "nume", 120)
     escaped = name.replace("!", "!!").replace("%", "!%").replace("_", "!_")
-    p_cursor.execute("SELECT IdOm AS idOm, Nume AS nume FROM Persoane WHERE Nume LIKE %s ESCAPE '!' ORDER BY Nume LIMIT 100",
-                     (f"%{escaped}%",))
+    p_cursor.execute("SELECT IdOm AS idOm, Nume AS nume, CNP AS cnp FROM Persoane WHERE Nume LIKE %s ESCAPE '!' "
+                     "ORDER BY Nume, CNP LIMIT 100", (f"%{escaped}%",))
     return p_cursor.fetchall()
+
+
+@avacont_bp.post(ROOT + "/persoane")
+@require_session
+@endpoint
+def teacher_add(p_conn, p_cursor, p_sid):
+    body = json_body()
+    code = decont.required_text(body, "cnp", 13)
+    if persoane.cnp_of(code) != code:
+        raise NavetaError("CNP-ul nu este valid. Scrieți cele 13 cifre, fără spații.")
+    name = decont.required_text(body, "nume", 255)
+    address = str(body.get("adresa") or "").strip()
+    if len(address) > 255:
+        raise NavetaError("Adresa poate avea cel mult 255 de caractere.")
+    p_cursor.execute("SELECT Nume FROM Persoane WHERE CNP = %s", (code,))
+    existing = p_cursor.fetchone()
+    if existing is not None:
+        raise NavetaError(f"CNP-ul există deja în nomenclator: {existing['Nume']}.", 409)
+    p_cursor.execute("INSERT INTO Persoane (CNP, Nume, Adresa) VALUES (%s, %s, %s)", (code, name, address or None))
+    person_id = p_cursor.lastrowid
+    p_conn.commit()
+    return {"idOm": person_id, "nume": name, "cnp": code}
 
 
 @avacont_bp.get(ROOT + "/catalog")
@@ -104,35 +134,23 @@ def quote(p_conn, p_cursor, p_sid):
     edition, group, code = selected_route()
     selection = {"revizie": edition, "grupa": group, "cod": code,
                  "produs": decont.required_text(request.args, "produs", 35),
-                 "plecare": integer_arg("plecare", 1, 65535), "sosire": integer_arg("sosire", 1, 65535)}
+                 "plecare": integer_arg("plecare", 1, 32767), "sosire": integer_arg("sosire", 1, 32767)}
     return catalog.quote(p_cursor, selected_month(), selection)
-
-
-def month_data(p_cursor, p_sid, p_month, p_lock=False):
-    sql = "SELECT Versiune, Inchisa, HotarareCA, DateJson FROM NavetaCadre_Luni WHERE IdSubunitate = %s AND Luna = %s"
-    p_cursor.execute(sql + (" FOR UPDATE" if p_lock else ""), (p_sid, p_month))
-    row = p_cursor.fetchone()
-    if row is None:
-        return {"versiune": 0, "inchisa": False, "hotarareCA": "", "prezenta": [], "deconturi": []}
-    return {**json.loads(row["DateJson"]), "versiune": row["Versiune"], "inchisa": bool(row["Inchisa"]),
-            "hotarareCA": row["HotarareCA"]}
 
 
 @avacont_bp.get(ROOT + "/luna")
 @require_session
 @endpoint
 def get_month(p_conn, p_cursor, p_sid):
-    return month_data(p_cursor, p_sid, selected_month())
+    return storage.read(p_cursor, p_sid, selected_month())
 
 
 @avacont_bp.get(ROOT + "/stare")
 @require_session
 @endpoint
 def state(p_conn, p_cursor, p_sid):
-    p_cursor.execute("SELECT Versiune AS versiune, Inchisa AS inchisa FROM NavetaCadre_Luni WHERE IdSubunitate = %s AND Luna = %s",
-                     (p_sid, selected_month()))
-    row = p_cursor.fetchone()
-    return {"versiune": row["versiune"], "inchisa": bool(row["inchisa"])} if row else {"versiune": 0, "inchisa": False}
+    head = storage.header(p_cursor, p_sid, selected_month())
+    return {"versiune": head["Versiune"], "inchisa": bool(head["Inchisa"])} if head else {"versiune": 0, "inchisa": False}
 
 
 def row_list(p_body, p_key):
@@ -147,28 +165,13 @@ def row_list(p_body, p_key):
 @endpoint
 def save_month(p_conn, p_cursor, p_sid):
     month = selected_month()
-    body = request.get_json(silent=True)
-    if not isinstance(body, dict):
-        raise NavetaError("Datele lunii lipsesc.")
+    body = json_body()
     version = decont.integer(body, "versiune", 0, 2147483647)
-    close = body.get("inchisa") is True
-    approval = decont.required_text(body, "hotarareCA", 200) if close else ""
+    approval = decont.required_text(body, "hotarareCA", 200) if body.get("inchisa") is True else None
     try:
-        p_cursor.execute("INSERT INTO NavetaCadre_Luni (IdSubunitate, Luna, DateJson) VALUES (%s, %s, %s) "
-                         "ON DUPLICATE KEY UPDATE Luna = Luna", (p_sid, month, '{"prezenta":[],"deconturi":[]}'))
-        current = month_data(p_cursor, p_sid, month, p_lock=True)
-        if current["inchisa"] or current["versiune"] != version:
-            raise NavetaError("Luna a fost modificată sau închisă între timp. Reîncărcați datele.", 409)
-        presence = decont.presence(p_cursor, month, row_list(body, "prezenta"))
-        expenses = decont.expenses(p_cursor, month, presence, row_list(body, "deconturi"))
-        if close and not expenses:
-            raise NavetaError("Introduceți cel puțin un decont înainte de închiderea lunii.")
-        data = {"prezenta": list(presence.values()), "deconturi": expenses}
-        p_cursor.execute("UPDATE NavetaCadre_Luni SET Versiune = Versiune + 1, Inchisa = %s, HotarareCA = %s, DateJson = %s "
-                         "WHERE IdSubunitate = %s AND Luna = %s",
-                         (close, approval, json.dumps(data, ensure_ascii=False, separators=(",", ":")), p_sid, month))
+        storage.save(p_cursor, p_sid, month, version, approval, row_list(body, "prezenta"), row_list(body, "deconturi"))
         p_conn.commit()
-        return {**data, "versiune": version + 1, "inchisa": close, "hotarareCA": approval}
     except Exception:
         p_conn.rollback()
         raise
+    return storage.read(p_cursor, p_sid, month)

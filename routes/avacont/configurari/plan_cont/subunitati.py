@@ -10,6 +10,8 @@ the salary decimals (the old Access flag Zec2). It is NOT linked to VC_Subunitat
         -> 200 { "subunitati": [ { "idsubunitate", "denumire", "capitol", "sursasector",
                                    "zecimale", "implicita", "activ", "conturi" } ] }
         "conturi" = how many accounts the subunit's chart holds.
+        With ?capbar=1, an empty TZ_Subunitati yields display rows from the unit's own Unitati:
+        { "idunitate", "denumire", "sursasector", "an" } in the same list.
 
     POST   /api/avacont/subunitati
         { "idsubunitate": null | n, "denumire", "capitol", "sursasector", "zecimale": 0 | 2,
@@ -25,7 +27,7 @@ the salary decimals (the old Access flag Zec2). It is NOT linked to VC_Subunitat
         -> 200 { "idsubunitate": n }.  409 for the default subunit, or one that holds accounts
         (or is used elsewhere: the foreign keys are RESTRICT, never cascade).
 
-No row is created by a read: a unit with no subunit shows an empty list and the window asks for the first one.
+The accounting window receives an empty list until the first subunit is saved.
 """
 import logging
 import re
@@ -46,11 +48,31 @@ logger = logging.getLogger(__name__)
 _RE_CAPITOL = re.compile(r"^\d{2}\.\d{2}$")
 _DENUMIRE_MAX = 100
 
-_SQL_LISTA = (
+_SQL_SUBUNITATI = (
     "SELECT S.IdSubunitate, S.Denumire, S.Capitol, S.SursaSector, S.ZecimaleSalarii, S.Implicita, S.Activ, "
     "       (SELECT COUNT(*) FROM TZ_PlanCont P WHERE P.SursaSector = S.SursaSector) "
-    "  FROM TZ_Subunitati S ORDER BY S.Capitol, S.IdSubunitate"
 )
+_SQL_LISTA = _SQL_SUBUNITATI + " FROM TZ_Subunitati S ORDER BY S.Capitol, S.IdSubunitate"
+
+# SLICE-0113-08: the existence test is on the whole accounting table, before any filter by year.
+_SQL_CAPBAR = (
+    _SQL_SUBUNITATI + ", NULL AS IdUnitate, NULL AS An FROM TZ_Subunitati S "
+    "UNION ALL "
+    "SELECT NULL, U.Detalii, NULL, U.SursaSector, NULL, NULL, NULL, NULL, U.IdUnitate, U.An "
+    "FROM Unitati U WHERE COALESCE(U.Ascuns, 0) = 0 AND NOT EXISTS (SELECT 1 FROM TZ_Subunitati) "
+    "ORDER BY Capitol, IdSubunitate"
+)
+
+
+def _subunitate_json(p_row):
+    return {"idsubunitate": int(p_row[0]), "denumire": p_row[1] or "", "capitol": p_row[2] or "",
+            "sursasector": p_row[3] or "", "zecimale": int(p_row[4] or 0), "implicita": bool(p_row[5]),
+            "activ": bool(p_row[6]), "conturi": int(p_row[7] or 0)}
+
+
+def _unitate_capbar_json(p_row):
+    return {"idunitate": int(p_row[8]), "denumire": p_row[1] or "", "sursasector": p_row[3] or "",
+            "an": int(p_row[9])}
 
 
 def _valideaza(corp: dict):
@@ -85,16 +107,15 @@ def _valideaza(corp: dict):
 @avacont_bp.route("/api/avacont/subunitati", methods=["GET"])
 @require_session
 def get_subunitati():
-    """Every subunit of the unit, with the size of its chart of accounts."""
+    """Accounting subunits, or the display list if the caption bar requests it."""
     db_name = g.session.db_name
+    capbar = request.args.get("capbar") == "1"
     conn = None
     try:
         conn = get_kbot_connection(db_name)
         cursor = conn.cursor()
-        cursor.execute(_SQL_LISTA)
-        lista = [{"idsubunitate": int(r[0]), "denumire": r[1] or "", "capitol": r[2] or "",
-                  "sursasector": r[3] or "", "zecimale": int(r[4] or 0), "implicita": bool(r[5]),
-                  "activ": bool(r[6]), "conturi": int(r[7] or 0)} for r in cursor.fetchall()]
+        cursor.execute(_SQL_CAPBAR if capbar else _SQL_LISTA)
+        lista = [_unitate_capbar_json(r) if r[0] is None else _subunitate_json(r) for r in cursor.fetchall()]
         logger.info("[avacont.subunitati] %s: %s subunitati", db_name, len(lista))
         return json_utf8({"subunitati": lista}, 200)
     except Exception as e:
