@@ -15,7 +15,8 @@ Reia peste TOT istoricul prelucrat al angajamentului aceiasi doi pasi ai ingesti
   * pasul 3a, doar partea `Rez_Ord` (`step3a_populeaza_istoric`): ordinalul de ordonare;
   * pasul 3b, `_calculeaza_val_rezervare_dif`: `TipRand`, `Val_Rezervare_Ant`,
     `Val_Rezervare_Dif`,
-dar de la zero (nicio valoare anterioara data), in ordinea (zi, Rez_Ord, ID). Apoi:
+dar de la zero (nicio valoare anterioara data), in ordinea (zi, Rez_Ord, ID), iar la acelasi
+Rez_Ord randul «Angajament nou.» trece primul (0092-02). Apoi:
   * `FX_Istoric`: se scriu doar coloanele care difera;
   * `FX_Rezervari` (dupa `IDH`, doar randurile care NU sunt initiale): `R_Anterioara` si
     `R_Valoare` iau valorile noi, iar `EMarire` / `EMicsorare` urmeaza semnul lui
@@ -173,8 +174,10 @@ def reanalizeaza_rezervari(cursor, cod: str, aplica: bool) -> dict:
             continue
         candidate.append(dict(r, RezOrdNou=ord_nou))
     rez["randuri_istoric"] = len(candidate)
+    # Same order as step 3b (slice 0092-02): «Angajament nou.» wins a tie on Rez_Ord.
     candidate.sort(key=lambda r: (r["DataFX"].date() if r["DataFX"] else date.min,
-                                  r["RezOrdNou"], int(r["ID"])))
+                                  r["RezOrdNou"], (r["Descriere"] or "") != "Angajament nou.",
+                                  int(r["ID"])))
 
     # --- 3b de la zero ---------------------------------------------------------
     last_ang: Dict[str, float] = {}

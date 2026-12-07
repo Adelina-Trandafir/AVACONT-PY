@@ -443,7 +443,12 @@ _TIPRAND_RANDURI_SQL = (
     "FROM FX_Istoric FIS "
     "WHERE FIS.Rez_Ord IS NOT NULL AND FIS.CodAngajament = %s AND FIS.Prelucrat = 0 "
     "  AND COALESCE(FIS.TipRand, '') = '' "
-    "ORDER BY DATE(FIS.DataFX), FIS.Rez_Ord, FIS.ID"
+    # Slice 0092-02: «Angajament nou.» wins a tie on Rez_Ord. An indicator with an empty NrCrt gives
+    # its contract row Rez_Ord = 0 too, and FOREXE may give that row the lower ID (same second): it
+    # was then read before the angajament was known to be new, became «Rez_Influenta» and left a
+    # reservation of 0 that held the «+» and blocked every later revision (045_CTER, AAB2MB9FMAH).
+    "ORDER BY DATE(FIS.DataFX), FIS.Rez_Ord, "
+    "         (COALESCE(FIS.Descriere, '') <> 'Angajament nou.'), FIS.ID"
 )
 _SET_TIPRAND_SQL = "UPDATE FX_Istoric SET TipRand = %s WHERE ID = %s"
 _SET_REZ_SQL = (

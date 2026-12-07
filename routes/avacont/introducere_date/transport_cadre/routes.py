@@ -111,6 +111,29 @@ def teacher_add(p_conn, p_cursor, p_sid):
     return {"idOm": person_id, "nume": name, "cnp": code}
 
 
+@avacont_bp.get(ROOT + "/nomenclator-persoane")
+@require_session
+@endpoint
+def people_catalog(p_conn, p_cursor, p_sid):
+    p_cursor.execute("SELECT IdOm AS idOm, Nume AS nume, CNP AS cnp, IFNULL(Adresa, '') AS adresa FROM Persoane "
+                     "ORDER BY Nume, CNP")
+    return p_cursor.fetchall()
+
+
+@avacont_bp.get(ROOT + "/publicatii")
+@require_session
+@endpoint
+def publication_list(p_conn, p_cursor, p_sid):
+    return catalog.publications(p_cursor)
+
+
+@avacont_bp.get(ROOT + "/tarife-traseu")
+@require_session
+@endpoint
+def route_tariffs(p_conn, p_cursor, p_sid):
+    return catalog.route_tariffs(p_cursor, selected_month(), *selected_route())
+
+
 @avacont_bp.get(ROOT + "/catalog")
 @require_session
 @endpoint

@@ -39,6 +39,31 @@ def route(p_cursor, p_month, p_edition, p_group, p_code):
     return json.loads(row["STATII_JSON"]), json.loads(row["PRODUSE_JSON"]), row["SURSA"]
 
 
+def publications(p_cursor):
+    """The months that have published tariffs, newest first (SLICE-SC01-07)."""
+    p_cursor.execute(f"SELECT DISTINCT YEAR(LUNA) AS an, MONTH(LUNA) AS luna FROM {COMMON_DB}.NAVETA_PUBLICATII "
+                     "WHERE JUDET = %s ORDER BY an DESC, luna DESC", (PRAHOVA,))
+    return p_cursor.fetchall()
+
+
+def route_tariffs(p_cursor, p_month, p_edition, p_group, p_code):
+    """Every segment of a route with its price (bani) per product, in the station order of the publication."""
+    stations, products, _ = route(p_cursor, p_month, p_edition, p_group, p_code)
+    count = len(stations)
+    keys = [key for key in PRODUCTS if key in products]
+    columns = []
+    for key in keys:
+        values = matrix(p_cursor, products[key]["matrice"])
+        if len(values) != count * (count - 1) // 2:
+            raise RuntimeError("Numărul tarifelor diferă de numărul segmentelor traseului")
+        columns.append(values)
+    # The same order as the matrix: every station with each of the stations after it.
+    pairs = [(low, high) for low in range(count) for high in range(low + 1, count)]
+    return {"produse": keys,
+            "segmente": [{"plecare": stations[low], "sosire": stations[high], "preturi": [column[index] for column in columns]}
+                         for index, (low, high) in enumerate(pairs)]}
+
+
 def matrix(p_cursor, p_id):
     layers, seen = [], set()
     while p_id is not None:
