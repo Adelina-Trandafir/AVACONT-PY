@@ -182,3 +182,15 @@ def get_template_ord_session():
         logger.error(f"Eroare get_template_ord_session: {e}", exc_info=True)
         return jsonify({"error": "Macheta nu a putut fi citită de pe server."}), 500
 
+
+# CAB0-05: the F1135 form prepared by hand (saved by Adobe with placeholder rows, so it already has
+# its "form" and "datasets" packets). Put in CACHE_DIR by the operator; nothing downloads it.
+@mfp_bp.route('/api/mfp/templates/cab', methods=['GET', 'HEAD'])
+@require_session
+def get_template_cab_session():
+    try:
+        return _serve_template("CAB")
+    except Exception as e:
+        logger.error(f"Eroare get_template_cab_session: {e}", exc_info=True)
+        return jsonify({"error": "Macheta nu a putut fi citită de pe server."}), 500
+
