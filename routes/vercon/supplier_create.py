@@ -11,6 +11,7 @@ supplier. A code that exists only as a HIDDEN row is not added twice: the row is
 row and its supplier (AVACONT_COMUN.Furnizori, slice AV19-05) are written: the commitment codes (Parteneri_Angajamente) and the balances belong to the accountant and are never touched here.
 The same `create` (with `if_missing`) is used by the save of a NIR started from an e-invoice whose supplier is new.
 """
+from utils.current_source import units_source
 from contextlib import contextmanager
 
 from flask import g, request
@@ -58,7 +59,7 @@ def next_code(cursor, unit_id):
 
 def _unit(cursor, lock=False):
     """The unit the new rows go to: the principal sector (the same choice as bu_catalog.supplier)."""
-    unit = _one(cursor, 'SELECT IdUnitate FROM Unitati WHERE Ascuns=0 ORDER BY (SursaSector=%s) DESC,An DESC,IdUnitate LIMIT 1'
+    unit = _one(cursor, 'SELECT IdUnitate FROM ' + units_source(cursor) + ' U WHERE Ascuns=0 ORDER BY (SursaSector=%s) DESC,An DESC,IdUnitate LIMIT 1'
                 + (' FOR UPDATE' if lock else ''), ('01A',))
     if not unit:
         raise NomError('NO_UNIT', 'Nomenclatorul de furnizori nu are o unitate locală activă.', 409)

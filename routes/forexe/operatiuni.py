@@ -38,7 +38,7 @@ MAPPING (MariaDB_Schema/AVACONT_SURSA.sql, FX_Operatiuni)
                        unknown program is a warning, not a 500.
   * CodSSI          <- SS + ClsfSal ("02A" + "650401200103"), the Access CodSSI shape (see the
                        ddf_edit.py docstring: CONCAT(SS, ClsfSal)).
-  * IdClsf          <- Clasificatii.IDClsf: the unit comes from SS through Unitati.SursaSector
+  * IdClsf          <- Clasificatii.IDClsf: the unit comes from SS through TZ_Subunitati.SursaSector
                        (as extrase.py does), then ClsfSal inside that unit. NOT NULL in the
                        table, so a row whose classification does not resolve is skipped with
                        a warning.
@@ -57,6 +57,7 @@ from datetime import date
 from flask import g, current_app, request
 
 from routes.auth.guard import require_session
+from utils.current_source import UNITS_SQL
 from utils.database import COMMON_DB, get_kbot_connection
 
 from . import forexe_bp
@@ -72,7 +73,7 @@ _SQL_EXISTA = (
     "SELECT 1 FROM FX_Operatiuni WHERE ReferintaTrezor = %s AND NrDoc = %s LIMIT 1"
 )
 _SQL_PROGRAM = f"SELECT 1 FROM {COMMON_DB}.DefaProgram WHERE Program = %s LIMIT 1"
-_SQL_UNITATE = "SELECT IdUnitate FROM Unitati WHERE SursaSector = %s AND Proiect = 0"
+_SQL_UNITATE = "SELECT IdUnitate FROM " + UNITS_SQL + " U WHERE SursaSector = %s AND Proiect = 0"
 _SQL_CLSF = "SELECT IDClsf FROM Clasificatii WHERE IdUnitate = %s AND ClsfSal = %s"
 _SQL_INSERT = (
     "INSERT INTO FX_Operatiuni "

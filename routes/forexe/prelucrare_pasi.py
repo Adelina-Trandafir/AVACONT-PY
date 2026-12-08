@@ -1558,7 +1558,7 @@ _PLATI_INSERT_SQL = (
     " Data_plata, Indicator_IBAN, Clsf, Program, Referinta_TREZOR, Suma, Tip, Preluat) "
     "VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, 1)"
 )
-_PROGRAM_SQL = "SELECT CodProgram FROM Unitati WHERE IdUnitate = %s"
+_PROGRAM_SQL = "SELECT CodProgram FROM TZ_Subunitati WHERE IdUnitateAccess = %s"
 
 
 def _format_clsf_iban(indicator_fx: Optional[str]) -> str:
@@ -1597,7 +1597,7 @@ def step5_plati_incasari(cursor, cod: str, indicatori: Dict[str, dict],
       * `Tip` = INCASARE cand suma e negativa, altfel PLATA;
       * un indicator negasit in FX_Indicatori RIDICA.
 
-    `Program` venea din globala `globCodProgram`. Aici e `Unitati.CodProgram` pentru
+    `Program` venea din globala `globCodProgram`. Aici e `TZ_Subunitati.CodProgram` pentru
     unitatea INDICATORULUI -- planul parinte 5.2a: fiecare plata isi rezolva deja
     indicatorul, deci `IdUnitate` se ia din randul acela, nu din clasificatie a doua oara.
     """

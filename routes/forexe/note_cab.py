@@ -36,6 +36,9 @@ keeps the note here, makes its PDF and uploads it into FOREXE.
            (FX_NoteCAB_Recipisa, one row per index); 409 when the note has no PDF on the server
     GET  /api/forexe/note-cab/recipisa/<idrcp>
         -> 200 the receipt file (bytes; X-Sha256, X-Nume-Fisier-B64 headers)
+    DELETE /api/forexe/note-cab/<idnc>   (slice CAB0-09)
+        -> 200 { "idnc", "nr_nota", "an", "operatiuni": 2 }  -- ONLY a note nobody has signed; its
+           operations are uncorrelated again.  404 unknown note, 409 signed note
 
 The note's PDF itself travels on /api/forexe/nc/pdf/<idnc> (routes/forexe/pdf.py, family _NC).
 
@@ -147,6 +150,10 @@ _SQL_INSERT_RECIPISA = (
 _SQL_RECIPISA_ID = "SELECT IDRCP FROM FX_NoteCAB_Recipisa WHERE IndexInregistrare = %s"
 _SQL_INDEX_NOTA = "UPDATE FX_NoteCAB SET IndexInregistrare = %s WHERE IDNC = %s"
 _SQL_RECIPISA_FISIER = "SELECT NumeFisier, Sha256, Continut FROM FX_NoteCAB_Recipisa WHERE IDRCP = %s"
+# Slice CAB0-09: the delete. The header row is locked, so a signature arriving now waits for us.
+_SQL_NOTA_STERGERE = "SELECT NrNota, An, Semnatura FROM FX_NoteCAB WHERE IDNC = %s FOR UPDATE"
+_SQL_NR_CORECTII = "SELECT COUNT(*) AS N FROM FX_NoteCAB_Corectii WHERE IDNC = %s"
+_SQL_STERGE_NOTA = "DELETE FROM FX_NoteCAB WHERE IDNC = %s"
 _RE_INDEX = re.compile(r"^[0-9]{4,20}$")
 _RECIPISA_MAX = 20 * 1024 * 1024
 
@@ -579,6 +586,48 @@ def get_note_cab():
     except Exception as e:
         logger.error("[forexe.note_cab] lista %s/%s: %s", db_name, cod, e, exc_info=True)
         return _json_utf8({"error": f"Eroare la citirea notelor de corecție: {e}"}, 500)
+    finally:
+        if conn is not None:
+            conn.close()
+
+
+@forexe_bp.route("/api/forexe/note-cab/<int:idnc>", methods=["DELETE"])
+@require_session
+def delete_nota_cab(idnc):
+    """Slice CAB0-09: removes a note NOBODY has signed. One DELETE on the header; the cascades take the
+    corrections, a stored PDF, its receipts and signature log. Without correction rows the operations
+    are uncorrelated again (operatiuni.py reads that by NOT EXISTS), so nothing else is written."""
+    db_name = g.session.db_name
+    conn = None
+    try:
+        conn = get_kbot_connection(db_name)
+        conn.autocommit = False
+        cursor = conn.cursor(dictionary=True)
+        if not conn.in_transaction:
+            conn.start_transaction()
+
+        cursor.execute(_SQL_NOTA_STERGERE, (idnc,))
+        antet = cursor.fetchone()
+        if antet is None:
+            conn.rollback()
+            return _json_utf8({"error": "Nota de corecție de șters nu există."}, 404)
+        if str(antet["Semnatura"] or "").strip():
+            conn.rollback()
+            return _json_utf8({"error": f"Nota nr. {antet['NrNota']} este semnată; nu se mai șterge."}, 409)
+
+        cursor.execute(_SQL_NR_CORECTII, (idnc,))
+        operatiuni = int(cursor.fetchone()["N"])
+        cursor.execute(_SQL_STERGE_NOTA, (idnc,))
+        conn.commit()
+        logger.info("[forexe.note_cab] %s: stearsa nota %s/%s (IDNC=%s), %s operatiuni eliberate, de %s",
+                    db_name, antet["NrNota"], antet["An"], idnc, operatiuni,
+                    getattr(g.session, "username", "") or "?")
+        return _json_utf8({"idnc": idnc, "nr_nota": antet["NrNota"], "an": antet["An"],
+                           "operatiuni": operatiuni}, 200)
+    except Exception as e:
+        _rollback(conn)
+        logger.error("[forexe.note_cab] stergere %s/%s: %s", db_name, idnc, e, exc_info=True)
+        return _json_utf8({"error": f"Eroare la ștergerea notei de corecție: {e}"}, 500)
     finally:
         if conn is not None:
             conn.close()

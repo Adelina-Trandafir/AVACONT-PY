@@ -1,13 +1,40 @@
+import { dateTelefon } from './diagnostic.js';
 import { folosesteCheie, suportaCheie } from './passkey.js';
 import {
-  abonamentLocal, activeazaPush, dezactiveazaPush, eliminaLocal, inregistreazaWorker, motivIndisponibil,
+  abonamentLocal, activeazaPush, dezactiveazaPush, eliminaLocal, inregistreazaWorker, isAppleDevice,
+  isSamsungBrowser, motivIndisponibil,
 } from './push-client.js';
 
 const el = v_id => document.getElementById(v_id);
+const APP_ADDRESS = `${window.location.host}/kbot-mobil/`;
+
+function isInstalledApp() {
+  return window.matchMedia('(display-mode: standalone)').matches || navigator.standalone === true;
+}
+
+// Samsung Internet, installed or not, gets only the way to Chrome: its installed app
+// may get no answer to the notification permission request.
+function showChromeOnly() {
+  const steps = [
+    'Apasă butonul și alege Chrome în fereastra care apare.',
+    `Dacă nu apare, pornește Chrome și intră pe ${APP_ADDRESS}`,
+  ];
+  if (isInstalledApp()) steps.push('După instalarea din Chrome, dezinstalează această aplicație.');
+  el('samsung-pasi').textContent = steps.join(' ');
+  window.addEventListener('beforeinstallprompt', p_eveniment => p_eveniment.preventDefault());
+  // An Android intent address: it hands the page to Chrome, or to its store page.
+  el('deschide-chrome').addEventListener('click', () => {
+    const store = encodeURIComponent('https://play.google.com/store/apps/details?id=com.android.chrome');
+    window.location.href = `intent://${APP_ADDRESS}#Intent;scheme=https;package=com.android.chrome;`
+      + `S.browser_fallback_url=${store};end`;
+  });
+  el('status').textContent = '';
+  el('samsung').hidden = false;
+}
 
 function pregatesteInstalarea() {
   const panou = el('instalare');
-  if (!panou || window.matchMedia('(display-mode: standalone)').matches || navigator.standalone === true) return;
+  if (!panou || isInstalledApp() || isSamsungBrowser()) return;
 
   const buton = el('instaleaza');
   const info = el('instalare-info');
@@ -33,9 +60,7 @@ function pregatesteInstalarea() {
     if (panou.hidden) return;
     const dialog = dialogInstalare;
     if (!dialog && typeof navigator.install !== 'function') {
-      const dispozitivApple = /iPhone|iPad|iPod/.test(navigator.userAgent)
-        || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
-      info.textContent = dispozitivApple
+      info.textContent = isAppleDevice()
         ? 'În Safari, apasă Partajează, apoi Adaugă pe ecranul principal.'
         : 'Instalarea directă este momentan indisponibilă în această filă.';
       return;
@@ -70,11 +95,11 @@ const actualizeazaInstalarea = pregatesteInstalarea();
 const TOKEN = 'kbot-mobil-token';
 const CONFIRMARE_COD = 'kbot-mobil-confirmare-cod';
 const alfabet = new Intl.Collator('ro', { numeric: true, sensitivity: 'base' });
-const dataOra = new Intl.DateTimeFormat('ro-RO', { dateStyle: 'medium', timeStyle: 'short', timeZone: 'Europe/Bucharest' });
-const dataInregistrarii = new Intl.DateTimeFormat('ro-RO', { dateStyle: 'medium', timeStyle: 'short', timeZone: 'UTC' });
 const zi = new Intl.DateTimeFormat('ro-RO', { dateStyle: 'medium', timeZone: 'UTC' });
+const DOCUMENT_TYPES = new Map([['DDF', 'Doc. Fundamentare'], ['NC', 'Notă Corecție'], ['ORD', 'Ordonanțare']]);
 const stare = {
-  token: sessionStorage.getItem(TOKEN), pending: null, configuratie: {}, ocupat: false, actualizat: 0,
+  // No session in Samsung Internet, so nothing later brings back the list.
+  token: isSamsungBrowser() ? null : sessionStorage.getItem(TOKEN), pending: null, configuratie: {}, ocupat: false, actualizat: 0,
   notificariActive: false, notificariDisponibile: false, eroareWorker: '',
   expirare: null,
 };
@@ -184,6 +209,7 @@ function arataAutentificare() {
   el('numar-documente').textContent = '';
   el('unitati-necitite').hidden = true;
   el('setari').open = false;
+  el('diagnostic-info').textContent = '';
   el('informatie').hidden = true;
   el('autentificare').hidden = false;
   el('status').textContent = '';
@@ -212,7 +238,24 @@ async function dupaIntrare(v_rezultat) {
   seteazaToken(v_rezultat.token);
   programeazaExpirarea(v_rezultat.expires_in);
   arataParola();
-  await reincarcaLista();
+  await reloadListAndPush();
+}
+
+// The notification setting is read even when the list fails, so the checkbox never
+// stays disabled without a text under it. The list error is the one reported.
+async function reloadListAndPush() {
+  try {
+    await reincarcaLista();
+  } catch (v_error) {
+    if (stare.token && !['SESIUNE_EXPIRATA', 'FARA_UNITATI'].includes(v_error.cod)) {
+      try {
+        await actualizeazaPush();
+      } catch (v_push_error) {
+        console.error('KbotMobil: the notification state could not be read.', v_push_error.message);
+      }
+    }
+    throw v_error;
+  }
   await actualizeazaPush();
 }
 
@@ -236,22 +279,24 @@ function dataSortare(v_rand) {
   return v_rand.data_document ? Date.parse(v_rand.data_document) : Number.NEGATIVE_INFINITY;
 }
 
-function cardDocument(v_rand) {
+function cardDocument(v_rand, v_showUnit) {
+  const type = DOCUMENT_TYPES.get(v_rand.tip);
+  if (!type) throw new Error(`Tip de document necunoscut: ${v_rand.tip}`);
   const card = document.createElement('li');
   const titlu = document.createElement('h2');
-  titlu.textContent = v_rand.obiect || 'Document de fundamentare';
+  titlu.textContent = type;
   card.append(titlu);
-  randText(card, [v_rand.unitate, v_rand.cod, `Revizia ${v_rand.revizie}`].filter(Boolean).join(' · '));
-  if (v_rand.creat_la) {
-    randText(card, `Creat la ${dataOra.format(new Date(v_rand.creat_la))}`);
-  } else if (v_rand.inregistrat_la) {
-    randText(card, `Înregistrat la ${dataInregistrarii.format(new Date(`${v_rand.inregistrat_la}Z`))}`);
-  } else if (v_rand.data_document) {
-    randText(card, `Data documentului ${zi.format(new Date(v_rand.data_document))}`);
-  } else {
-    randText(card, 'Data indisponibilă');
-  }
-  randText(card, v_rand.rol_autor ? `Creat de ${v_rand.rol_autor}` : 'Autor neînregistrat');
+  if (v_showUnit) randText(card, v_rand.unitate);
+  // A DDF whose commitment does not exist yet is named by its own object.
+  const name = v_rand.nume_angajament || (v_rand.tip === 'DDF' ? v_rand.obiect : '');
+  const commitment = [name, v_rand.cod].filter(Boolean).join(' · ');
+  if (commitment) randText(card, commitment);
+  // Only the date part: a time without a zone would move the day when shown.
+  randText(card, v_rand.data_document
+    ? `Data documentului ${zi.format(new Date(v_rand.data_document.slice(0, 10)))}`
+    : 'Data indisponibilă');
+  const author = [v_rand.rol_autor, v_rand.email_autor].filter(Boolean).join(' · ');
+  if (author) randText(card, `Creat de ${author}`);
   return card;
 }
 
@@ -272,7 +317,7 @@ async function reincarcaLista() {
     el('numar-documente').textContent = numar === 1 ? '1 document de semnat'
       : numar ? `${numar} de semnat`
         : necitite.length ? '0 documente în lista parțială' : 'Nu ai documente de semnat.';
-    el('lista').replaceChildren(...documente.map(cardDocument));
+    el('lista').replaceChildren(...documente.map(k_row => cardDocument(k_row, date.mai_multe_unitati)));
     el('unitati-necitite').hidden = !necitite.length;
     el('unitati-necitite').textContent = necitite.length ? `Date incomplete pentru ${necitite.join(', ')}.` : '';
     el('cont').textContent = date.cont;
@@ -293,8 +338,14 @@ async function reincarcaLista() {
 
 async function actualizeazaPush() {
   const motiv = stare.eroareWorker || motivIndisponibil(stare.configuratie.push_public);
-  const abonament = await abonamentLocal();
-  const rezultat = abonament ? await cerere('push/stare', { endpoint: abonament.endpoint }) : { activ: false };
+  let rezultat;
+  try {
+    const abonament = await abonamentLocal();
+    rezultat = abonament ? await cerere('push/stare', { endpoint: abonament.endpoint }) : { activ: false };
+  } catch (v_error) {
+    el('notificari-info').textContent = 'Starea notificărilor nu a putut fi citită. Apasă Reîmprospătează.';
+    throw v_error;
+  }
   stare.notificariActive = rezultat.activ;
   stare.notificariDisponibile = !motiv || rezultat.activ;
   el('notificari').checked = rezultat.activ;
@@ -333,14 +384,12 @@ el('creeaza-cheie').addEventListener('click', () => executa(async () => {
   el('status').textContent = 'Acces activat. Data viitoare poți folosi amprenta, Face ID sau codul telefonului.';
 }));
 
-el('reincarca').addEventListener('click', () => executa(async () => {
-  await reincarcaLista();
-  await actualizeazaPush();
-}));
+el('reincarca').addEventListener('click', () => executa(reloadListAndPush));
 
 el('notificari').addEventListener('change', () => executa(async () => {
   const doreste = el('notificari').checked;
   el('notificari').checked = stare.notificariActive;
+  el('notificari-info').textContent = doreste ? 'Se activează notificările…' : 'Se opresc notificările…';
   let eroareModificare;
   try {
     if (doreste) await activeazaPush(stare.configuratie.push_public, cerere);
@@ -355,7 +404,33 @@ el('notificari').addEventListener('change', () => executa(async () => {
     if (v_eroare.cod === 'SESIUNE_EXPIRATA') arataAutentificare();
     throw new AggregateError([eroareModificare, v_eroare], `${eroareModificare.message} ${v_eroare.message}`);
   }
-  if (eroareModificare) throw eroareModificare;
+  if (!eroareModificare) return;
+  // Server errors carry a code and keep the common handling (expired session and so on).
+  if (eroareModificare.cod) throw eroareModificare;
+  // Phone errors are written under the checkbox, where the user is looking.
+  console.error('KbotMobil: the notification setting could not be changed.', eroareModificare.message);
+  // When the checkbox stays unavailable, the text saying why is kept after the error.
+  const unavailableText = stare.notificariDisponibile ? '' : el('notificari-info').textContent;
+  const reportHint = doreste ? 'Apasă «Trimite datele telefonului».' : '';
+  el('notificari-info').textContent = [eroareModificare.message, unavailableText, reportHint].filter(Boolean).join(' ');
+}));
+
+el('trimite-diagnostic').addEventListener('click', () => executa(async () => {
+  const info = el('diagnostic-info');
+  info.textContent = 'Se trimit datele telefonului…';
+  try {
+    const report = await dateTelefon(stare.configuratie.push_public);
+    report.page_text = el('notificari-info').textContent;
+    report.worker_error = stare.eroareWorker;
+    await cerere('diagnostic', report);
+  } catch (v_error) {
+    info.textContent = `Datele nu au fost trimise. ${v_error.message}`;
+    // Server errors carry a code and keep the common handling.
+    if (v_error.cod) throw v_error;
+    console.error('KbotMobil: the phone report could not be sent.', v_error.message);
+    return;
+  }
+  info.textContent = 'Datele telefonului au fost trimise.';
 }));
 
 el('iesire').addEventListener('click', () => executa(async () => {
@@ -393,13 +468,14 @@ async function porneste() {
     mesaj(v_eroare.message);
   }
   if (stare.token) {
-    await executa(async () => {
-      await reincarcaLista();
-      await actualizeazaPush();
-    });
+    await executa(reloadListAndPush);
   } else {
     arataAutentificare();
   }
 }
 
-porneste().catch(v_eroare => mesaj(v_eroare.message));
+if (isSamsungBrowser()) {
+  showChromeOnly();
+} else {
+  porneste().catch(v_eroare => mesaj(v_eroare.message));
+}

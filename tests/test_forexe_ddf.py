@@ -44,7 +44,7 @@ SUM_MULTI = 600.0
 ANTET_KEYS = (
     "iddf", "cod_angajament", "cual", "obiect_ddf", "comp", "program",
     "data_creare", "data_def", "stare", "part_ang", "cod_fiscal", "nume_partener",
-    "salarii", "incarcat", "preluat",
+    "incarcat", "preluat",
     # Slice 0081-02.
     "manual",
 )
@@ -381,7 +381,6 @@ def test_antet_carries_pdf_path_inputs(client, auth_headers, demo_rows):
     assert a["cual"] == 3
     assert a["part_ang"] is True
     assert a["nume_partener"] == "PARTENER TEST SRL"
-    assert a["salarii"] is False
     assert a["obiect_ddf"] == "Obiect DDF de test"
 
 

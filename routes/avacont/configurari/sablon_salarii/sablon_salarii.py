@@ -40,6 +40,7 @@ from mysql.connector import errorcode
 from flask import g, request
 
 from routes.auth.guard import require_session
+from utils.current_source import UNITS_SQL
 from utils.database import get_kbot_connection
 from utils.unitati_proiect import not_project
 
@@ -88,7 +89,7 @@ def get_sabloane_salarii():
         conturi = [{"simbol": int(r[0]), "denumire": r[1] or ""} for r in cursor.fetchall()]
         # AV04-02: every partner of every unit. A code is unique only inside its unit, so each one goes with its unit and the unit's sector+source.
         cursor.execute("SELECT p.IdPartener, p.CodPartener, p.DenumirePartener, p.IdUnitate, u.SursaSector "
-                       "  FROM Parteneri p LEFT JOIN Unitati u ON u.IdUnitate = p.IdUnitate ORDER BY p.CodPartener, p.IdUnitate")
+                       "  FROM Parteneri p LEFT JOIN " + UNITS_SQL + " u ON u.IdUnitate = p.IdUnitate ORDER BY p.CodPartener, p.IdUnitate")
         parteneri = [{"idpartener": int(r[0]), "cod": r[1], "denumire": r[2] or "", "idunitate": int(r[3]), "sursasector": r[4] or ""}
                      for r in cursor.fetchall()]
         cursor.execute("SELECT Clasa, Denumire FROM AVACONT_COMUN.DefaClase ORDER BY Clasa")

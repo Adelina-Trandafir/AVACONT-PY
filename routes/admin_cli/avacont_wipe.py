@@ -5,6 +5,8 @@ WRITES, IRREVERSIBLE. The targets are fixed prefixes (`TZ_`, `Burse_`, `Sablon_`
 emptied. The structure stays; only rows go. Nothing else is touched: Parteneri, Clasificatii, FX_, AD_, VC_ and the other EF_ tables (the received invoices
 themselves, their lines and messages) stay. The scholarship, template and payroll tables hold foreign keys into TZ_ tables (and TZ_Oper / TZ_Documente into them), and so does
 EF_PrimiteOperatii (IdOperatie -> TZ_Oper, AV22-01); all of them are emptied here, so nothing is left pointing at a deleted row.
+ONE TZ_ table is kept (slice ME01-54): TZ_Subunitati holds the units of the database (source, program code, project mark, parent),
+which exist apart from the accounting data and which the unit data is going to point at. The migrator fills them in where they are.
 The operator must type the database name as the confirmation (the command's typed value), checked here and not only in the client.
 """
 from routes.admin_cli.admin_common import AdminError, _exec, _journal, _q, _rows
@@ -21,11 +23,15 @@ ACCOUNTING_PREFIXES = (TZ_PREFIX, BURSE_PREFIX, TEMPLATE_PREFIX, PAYROLL_PREFIX)
 # The links of the received invoices to their accounting operations (booked in K-BOT or imported from Access): without the operations they point at nothing.
 # The E-Factura import of Access puts the Access links back (it adds the links of invoices that already exist).
 EF_TABLES = ("EF_PrimiteOperatii",)
+# Never emptied, although they carry an accounting prefix (compared without case).
+KEPT_TABLES = ("tz_subunitati",)
 # The databases that only hold the structure: never emptied by this command.
 REFUSED_DATABASES = ("avacont_sursa", "avacont_comun")
 
 
 def _is_target(table):
+    if table.casefold() in KEPT_TABLES:
+        return False
     return table.startswith(ACCOUNTING_PREFIXES) or table == PAYROLL_TABLE or table in EF_TABLES
 
 
@@ -76,8 +82,8 @@ def wipe(conn, db, param, block):
                      ", ".join(problems) or "niciuna"))
     summary = block(db, TITLE, ["rezultat"],
                     [["%d tabele golite, %d randuri sterse din baza %s." % (len(targets), total, db)],
-                     ["TOATE tabelele sunt goale." if not problems else "ATENTIE, au ramas randuri in: " + ", ".join(problems)]],
-                    "Parteneri, Clasificatii, FX_, AD_, VC_ si restul tabelelor EF_ nu au fost atinse. Migrarea poate fi rulata din nou pe aceasta baza: "
+                     ["TOATE tabelele golite sunt goale." if not problems else "ATENTIE, au ramas randuri in: " + ", ".join(problems)]],
+                    "Subunitatile (TZ_Subunitati), Parteneri, Clasificatii, FX_, AD_, VC_ si restul tabelelor EF_ nu au fost atinse. Migrarea poate fi rulata din nou pe aceasta baza: "
                     "Subunitati, Plan de conturi, Jurnale, Sabloane, Operatii, Plati, Burse; importul E-Factura din Access pune la loc legaturile facturilor.", raw=True)
     detail = block(db, TITLE + " - pe tabele", ["tabela", "randuri inainte", "randuri dupa"], [[t, str(before[t]), str(left[t])] for t in targets])
     return [summary, detail]

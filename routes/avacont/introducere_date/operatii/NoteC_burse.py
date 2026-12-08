@@ -27,6 +27,7 @@ from decimal import Decimal
 
 from utils import partner_accounts, persoane
 
+from utils.current_source import UNITS_SQL
 from . import NoteC
 from .NoteC_contari import date_unitate
 from .NoteC_contari_ajutatoare import MAX_EXPLICATIE_OP, _clasificatii, _sabloane, text_op
@@ -131,7 +132,7 @@ def _cod_nou(cursor, id_unitate):
 
 def creeaza_partener(cursor, ss, an, r):
     """A beneficiary partner (Tip 3, the CNP as fiscal code) with its person and its account, for a holder that has none in the unit. Returns IdPartener."""
-    cursor.execute("SELECT IdUnitate FROM Unitati WHERE SursaSector = %s AND An = %s AND COALESCE(Ascuns, 0) = 0 ORDER BY IdUnitate LIMIT 1 FOR UPDATE", (ss, an))
+    cursor.execute("SELECT IdUnitate FROM " + UNITS_SQL + " U WHERE SursaSector = %s AND An = %s AND Ascuns = 0 ORDER BY IdUnitate LIMIT 1 FOR UPDATE", (ss, an))
     unitate = cursor.fetchone()
     if unitate is None:
         raise refuz("Unitatea sursei %s pe anul %d nu există: partenerul beneficiarului nu poate fi creat." % (ss, an))

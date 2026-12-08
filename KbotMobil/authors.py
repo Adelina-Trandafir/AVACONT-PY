@@ -32,7 +32,7 @@ def citeste_metadate(v_unitate, v_revizii):
             "AND TABLE_NAME = 'FX_DDF_REV' AND COLUMN_NAME = 'DataAdugare'",
         )
         data = "r.DataAdugare" if are_data else "NULL"
-        campuri_autor = "a.ROL, a.CREAT_LA" if are_autori else "NULL, NULL"
+        campuri_autor = "a.ROL, a.CONT, a.CREAT_LA" if are_autori else "NULL, NULL, NULL"
         legatura = "LEFT JOIN KBOT_MOBIL_DDF_AUTORI a ON a.IDREV = r.IDREV" if are_autori else ""
         for inceput in range(0, len(v_revizii), 250):
             lot = v_revizii[inceput:inceput + 250]
@@ -41,10 +41,11 @@ def citeste_metadate(v_unitate, v_revizii):
                 f"SELECT r.IDREV, {data}, {campuri_autor} FROM FX_DDF_REV r {legatura} "
                 f"WHERE r.IDREV IN ({parametri})", tuple(lot),
             )
-            for idrev, data_inregistrarii, rol, data_crearii in cursor.fetchall():
+            for idrev, data_inregistrarii, rol, k_email, data_crearii in cursor.fetchall():
                 rezultat[idrev] = {
                     "creat_la": data_crearii.isoformat() + "Z" if data_crearii else None,
                     "inregistrat_la": data_inregistrarii.isoformat() if data_inregistrarii else None,
                     "rol_autor": rol,
+                    "email_autor": k_email,
                 }
     return rezultat

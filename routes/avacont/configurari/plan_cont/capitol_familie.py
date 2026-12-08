@@ -4,6 +4,9 @@ The chapter rule of the subunits (slice AV01-04): the budget chapter (Capitol, 6
 and its children (the subunits that read the classifications and the budget of the parent, TZ_Subunitati.IdSubunitateParinte).
 Two subunits that are not of the same family must have different chapters.
 
+One exception (SLICE-0133-04, operator 08.12.2026): a PROJECT subunit (TZ_Subunitati.Proiect = 1) may have the chapter of another
+subunit -- the projects of a unit work in the chapter of the principal one.
+
 The database does not enforce it (the unique index on Capitol was dropped by sql/AVACONT/Configurari/PlanCont/AV01_04e): only the
 window's save route (subunitati.py) does. The migrator writes straight to the database and does not use this rule.
 
@@ -22,14 +25,15 @@ _PASI_MAX = 50  # a parent loop (never expected) is cut after this many steps
 
 
 def _incarca(cursor) -> dict:
-    """{IdSubunitate: (parent id or 0, chapter, denomination)} for every subunit. A database without the parent column has no children."""
+    """{IdSubunitate: (parent id or 0, chapter, denomination, is project)} for every subunit. A database without the parent column
+    has no children."""
     try:
-        cursor.execute("SELECT IdSubunitate, IdSubunitateParinte, Capitol, Denumire FROM TZ_Subunitati")
+        cursor.execute("SELECT IdSubunitate, IdSubunitateParinte, Capitol, Denumire, Proiect FROM TZ_Subunitati")
     except mysql.connector.Error as e:
         if e.errno != errorcode.ER_BAD_FIELD_ERROR:
             raise
-        cursor.execute("SELECT IdSubunitate, NULL, Capitol, Denumire FROM TZ_Subunitati")
-    return {int(r[0]): (int(r[1]) if r[1] else 0, (r[2] or "").strip(), r[3] or "") for r in cursor.fetchall()}
+        cursor.execute("SELECT IdSubunitate, NULL, Capitol, Denumire, Proiect FROM TZ_Subunitati")
+    return {int(r[0]): (int(r[1]) if r[1] else 0, (r[2] or "").strip(), r[3] or "", bool(r[4])) for r in cursor.fetchall()}
 
 
 def _radacina(rows: dict, idsub: int) -> int:
@@ -51,12 +55,15 @@ def conflict_capitol(cursor, idsub, capitol: str):
     if not CAPITOL_DOAR_IN_FAMILIE:
         return None
     rows = _incarca(cursor)
+    if idsub in rows and rows[idsub][3]:
+        return None                     # a project may have any chapter
     propria = _radacina(rows, idsub) if idsub in rows else None
     cerut = capitol.strip().lower()
-    for alt_id, (_parinte, alt_capitol, alt_denumire) in rows.items():
-        if alt_id == idsub or alt_capitol.lower() != cerut:
+    for alt_id, (_parinte, alt_capitol, alt_denumire, alt_proiect) in rows.items():
+        if alt_id == idsub or alt_proiect or alt_capitol.lower() != cerut:
             continue
         if _radacina(rows, alt_id) != propria:
             return (f"Capitolul {capitol.strip()} îl are deja subunitatea «{alt_denumire}». Același capitol îl pot avea doar o "
-                    "subunitate și copiii ei (cele care citesc clasificațiile din părinte); celelalte au capitol diferit.")
+                    "subunitate și copiii ei (cele care citesc clasificațiile din părinte) sau o subunitate de proiect; "
+                    "celelalte au capitol diferit.")
     return None

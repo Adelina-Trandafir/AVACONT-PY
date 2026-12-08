@@ -1,6 +1,6 @@
 """Project units for the private KBotAdmin CLI (slice ME22-01; the column is slice AV24-01).
 
-A unit marked `Unitati.Proiect = 1` keeps no classification in use: whatever points at one of its classifications is moved to
+A unit marked `TZ_Subunitati.Proiect = 1` keeps no classification in use: whatever points at one of its classifications is moved to
 the SAME classification (Capitol, Subcapitol, Articol, Alineat, SS) of a unit that is not a project and has that sector+source.
 A classification the base unit does not have yet is added to it first.
 
@@ -16,6 +16,7 @@ stays and is counted.
 
 `units` and `check` only read; `set_flag` and `repair` WRITE (one transaction per database, noted in the Jurnal).
 """
+from utils.current_source import UNITS_SQL
 from routes.admin_cli.admin_common import AdminError, _exec, _journal, _q, _rows
 from routes.admin_cli.clasificatii_dubluri import _link_columns
 from utils import clsf_pair
@@ -36,7 +37,7 @@ UNIT_TABLES = ('FX_Indicatori', 'FX_Plati', 'FX_Receptii', 'FX_Receptii_RHR', 'F
 # Unique keys that contain the classification: the other columns of the key. A row with a twin on the base classification stays.
 TWIN_KEYS = {'FX_Indicatori_Buget': (), 'Parteneri_Coduri': ('IdPartener',),
              'Salarii_EdusalLegatura': ('IdSubunitate', 'Explicatie', 'IbanBeneficiar', 'IDL')}
-NO_COLUMN = ('Baza nu are coloana Unitati.Proiect: rulati sql/AV24_01_unitati_proiect.sql pe SURSA, apoi sincronizati unitatile.')
+NO_COLUMN = ('Baza nu are coloana TZ_Subunitati.Proiect: rulati docs/PLANS/PLAN_SUBUNITATE_SURSA_script.sql, apoi incercati din nou.')
 
 
 def _columns(conn, db):
@@ -48,7 +49,7 @@ def _columns(conn, db):
 
 
 def _has_nomenclator(columns):
-    return 'unitati' in columns and 'clasificatii' in columns
+    return 'tz_subunitati' in columns and 'clasificatii' in columns
 
 
 def _note(db, block, title, text):
@@ -61,12 +62,12 @@ def _note(db, block, title, text):
 def units(conn, db, block):
     columns = _columns(conn, db)
     if not _has_nomenclator(columns):
-        raise AdminError('Baza nu are tabelele Unitati si Clasificatii.')
-    if 'proiect' not in columns['unitati']:
+        raise AdminError('Baza nu are tabelele TZ_Subunitati si Clasificatii.')
+    if 'proiect' not in columns['tz_subunitati']:
         raise AdminError(NO_COLUMN)
     rows = _rows(conn, 'SELECT U.IdUnitate, U.Detalii, U.SursaSector, U.An, U.CodProgram, U.Ascuns, U.Proiect, '
                        '(SELECT COUNT(*) FROM Clasificatii C WHERE C.IdUnitate = U.IdUnitate) AS n '
-                       'FROM Unitati U ORDER BY U.An, U.SursaSector, U.IdUnitate')
+                       'FROM ' + UNITS_SQL + ' U ORDER BY U.An, U.SursaSector, U.IdUnitate')
     return [block(db, LIST_TITLE, ['idunitate', 'detalii', 'ss', 'an', 'codprogram', 'ascuns', 'proiect', 'clasificatii'],
                   [[r['IdUnitate'], r['Detalii'], r['SursaSector'], r['An'], r['CodProgram'], int(r['Ascuns'] or 0),
                     int(r['Proiect'] or 0), int(r['n'])] for r in rows])]
@@ -79,15 +80,15 @@ def set_flag(conn, db, param, block):
         raise AdminError('Valoarea asteptata este IdUnitate;0 sau IdUnitate;1.')
     id_unitate, flag = int(parts[0]), int(parts[1])
     columns = _columns(conn, db)
-    if not _has_nomenclator(columns) or 'proiect' not in columns['unitati']:
+    if not _has_nomenclator(columns) or 'proiect' not in columns['tz_subunitati']:
         raise AdminError(NO_COLUMN)
     conn.start_transaction()
     try:
-        found = _rows(conn, 'SELECT Detalii, Proiect FROM Unitati WHERE IdUnitate=%s FOR UPDATE', (id_unitate,))
+        found = _rows(conn, 'SELECT Denumire AS Detalii, Proiect FROM TZ_Subunitati WHERE IdUnitateAccess=%s FOR UPDATE', (id_unitate,))
         if not found:
             raise AdminError('Unitatea %d nu exista in baza %s.' % (id_unitate, db))
-        _exec(conn, 'UPDATE Unitati SET Proiect=%s WHERE IdUnitate=%s', (flag, id_unitate))
-        _journal(conn, 'unitati_proiect_bifa', db, 'Unitati', 'IdUnitate %d (%s): Proiect %d -> %d'
+        _exec(conn, 'UPDATE TZ_Subunitati SET Proiect=%s WHERE IdUnitateAccess=%s', (flag, id_unitate))
+        _journal(conn, 'unitati_proiect_bifa', db, 'TZ_Subunitati', 'IdUnitate %d (%s): Proiect %d -> %d'
                  % (id_unitate, found[0]['Detalii'], int(found[0]['Proiect'] or 0), flag))
         conn.commit()
     except Exception:
@@ -118,7 +119,7 @@ def _plan(conn):
 
     item = {'row', 'unit' (the project unit), 'target' (IDClsf or None), 'add_to' (IdUnitate or None), 'problem' (text or '')}.
     """
-    units_list = _rows(conn, 'SELECT IdUnitate, Detalii, SursaSector, An, Ascuns, Proiect FROM Unitati')
+    units_list = _rows(conn, 'SELECT IdUnitate, Detalii, SursaSector, An, Ascuns, Proiect FROM ' + UNITS_SQL + ' U')
     projects = {int(u['IdUnitate']): u for u in units_list if u['Proiect']}
     if not projects:
         return [], projects, units_list
@@ -235,7 +236,7 @@ def _counted(by_table):
 
 def _ready(conn, db, columns):
     """A refusal text when the database cannot be handled, else ''."""
-    if 'proiect' not in columns['unitati']:
+    if 'proiect' not in columns['tz_subunitati']:
         return NO_COLUMN
     cursor = conn.cursor()
     try:
@@ -308,7 +309,7 @@ def repair(conn, db, block):
         return [_note(db, block, REPAIR_TITLE, problem)]
     conn.start_transaction(isolation_level='READ COMMITTED')
     try:
-        if not _rows(conn, 'SELECT IdUnitate FROM Unitati WHERE Proiect=1 FOR UPDATE'):
+        if not _rows(conn, 'SELECT IdSubunitate FROM TZ_Subunitati WHERE Proiect=1 FOR UPDATE'):
             conn.rollback()
             return []
         result = _move(conn, db, columns, block)

@@ -8,10 +8,10 @@ the salary decimals (the old Access flag Zec2). It is NOT linked to VC_Subunitat
 
     GET    /api/avacont/subunitati
         -> 200 { "subunitati": [ { "idsubunitate", "denumire", "capitol", "sursasector",
-                                   "zecimale", "implicita", "activ", "conturi" } ] }
-        "conturi" = how many accounts the subunit's chart holds.
-        With ?capbar=1, an empty TZ_Subunitati yields display rows from the unit's own Unitati:
-        { "idunitate", "denumire", "sursasector", "an" } in the same list.
+                                   "zecimale", "implicita", "activ", "conturi", "codprogram" } ] }
+        "conturi" = how many accounts the subunit's chart holds. "codprogram" = TZ_Subunitati.CodProgram, or the
+        program of its source when the column is empty (utils/current_source.py).
+        The ?capbar=1 of K-BOT versions before SLICE-0133-01 gets the same list.
 
     POST   /api/avacont/subunitati
         { "idsubunitate": null | n, "denumire", "capitol", "sursasector", "zecimale": 0 | 2,
@@ -37,6 +37,7 @@ from flask import g, request
 from mysql.connector import errorcode
 
 from routes.auth.guard import require_session
+from utils.current_source import program_for_source
 from utils.database import get_kbot_connection
 
 from ... import avacont_bp
@@ -50,29 +51,17 @@ _DENUMIRE_MAX = 100
 
 _SQL_SUBUNITATI = (
     "SELECT S.IdSubunitate, S.Denumire, S.Capitol, S.SursaSector, S.ZecimaleSalarii, S.Implicita, S.Activ, "
-    "       (SELECT COUNT(*) FROM TZ_PlanCont P WHERE P.SursaSector = S.SursaSector) "
+    "       (SELECT COUNT(*) FROM TZ_PlanCont P WHERE P.SursaSector = S.SursaSector), S.CodProgram "
 )
 _SQL_LISTA = _SQL_SUBUNITATI + " FROM TZ_Subunitati S ORDER BY S.Capitol, S.IdSubunitate"
-
-# SLICE-0113-08: the existence test is on the whole accounting table, before any filter by year.
-_SQL_CAPBAR = (
-    _SQL_SUBUNITATI + ", NULL AS IdUnitate, NULL AS An FROM TZ_Subunitati S "
-    "UNION ALL "
-    "SELECT NULL, U.Detalii, NULL, U.SursaSector, NULL, NULL, NULL, NULL, U.IdUnitate, U.An "
-    "FROM Unitati U WHERE COALESCE(U.Ascuns, 0) = 0 AND U.Proiect = 0 AND NOT EXISTS (SELECT 1 FROM TZ_Subunitati) "
-    "ORDER BY Capitol, IdSubunitate"
-)
 
 
 def _subunitate_json(p_row):
     return {"idsubunitate": int(p_row[0]), "denumire": p_row[1] or "", "capitol": p_row[2] or "",
             "sursasector": p_row[3] or "", "zecimale": int(p_row[4] or 0), "implicita": bool(p_row[5]),
-            "activ": bool(p_row[6]), "conturi": int(p_row[7] or 0)}
+            "activ": bool(p_row[6]), "conturi": int(p_row[7] or 0),
+            "codprogram": (p_row[8] or "").strip() or program_for_source(p_row[3])}
 
-
-def _unitate_capbar_json(p_row):
-    return {"idunitate": int(p_row[8]), "denumire": p_row[1] or "", "sursasector": p_row[3] or "",
-            "an": int(p_row[9])}
 
 
 def _valideaza(corp: dict):
@@ -100,22 +89,43 @@ def _valideaza(corp: dict):
             idsub = int(idsub)
         except (TypeError, ValueError):
             return None, "Numărul subunității nu este valid."
+    an = corp.get("an")                 # the working year of a NEW subunit; K-BOT versions before SLICE-0133-05 send none
+    if an is not None:
+        try:
+            an = int(an)
+        except (TypeError, ValueError):
+            return None, "Anul nu este valid."
+        if not 2000 <= an <= 9998:
+            return None, "Anul nu este valid."
     return {"idsubunitate": idsub, "denumire": denumire, "capitol": capitol, "sursasector": sursasector,
-            "zecimale": zecimale, "implicita": flag(corp, "implicita"), "activ": flag(corp, "activ", True)}, None
+            "zecimale": zecimale, "implicita": flag(corp, "implicita"), "activ": flag(corp, "activ", True), "an": an}, None
+
+
+def _numar_de_unitate(cursor, sursasector):
+    """
+    SLICE-0133-05: the number a new subunit's classifications and budget will hang on (TZ_Subunitati.IdUnitateAccess), only
+    when its source has no subunit with one yet: the next free number, above every one given out (AVACONT_COMUN.CAI). A
+    second subunit of a source gets none and works with the classifications of the first.
+    """
+    cursor.execute("SELECT COUNT(*) FROM TZ_Subunitati WHERE SursaSector = %s AND IdUnitateAccess IS NOT NULL", (sursasector,))
+    if int(cursor.fetchone()[0]):
+        return None
+    cursor.execute("SELECT GREATEST((SELECT COALESCE(MAX(IdUnitate), 0) FROM AVACONT_COMUN.CAI), "
+                   "(SELECT COALESCE(MAX(IdUnitateAccess), 0) FROM TZ_Subunitati)) + 1")
+    return int(cursor.fetchone()[0])
 
 
 @avacont_bp.route("/api/avacont/subunitati", methods=["GET"])
 @require_session
 def get_subunitati():
-    """Accounting subunits, or the display list if the caption bar requests it."""
+    """Every subunit of the unit."""
     db_name = g.session.db_name
-    capbar = request.args.get("capbar") == "1"
     conn = None
     try:
         conn = get_kbot_connection(db_name)
         cursor = conn.cursor()
-        cursor.execute(_SQL_CAPBAR if capbar else _SQL_LISTA)
-        lista = [_unitate_capbar_json(r) if r[0] is None else _subunitate_json(r) for r in cursor.fetchall()]
+        cursor.execute(_SQL_LISTA)
+        lista = [_subunitate_json(r) for r in cursor.fetchall()]
         logger.info("[avacont.subunitati] %s: %s subunitati", db_name, len(lista))
         return json_utf8({"subunitati": lista}, 200)
     except Exception as e:
@@ -166,11 +176,12 @@ def post_subunitate():
         if idsub is None:
             if total == 0:
                 implicita = True            # the first subunit of a unit is the default one
+            numar = _numar_de_unitate(cursor, v["sursasector"])
             cursor.execute(
-                "INSERT INTO TZ_Subunitati (Denumire, Capitol, SursaSector, ZecimaleSalarii, Implicita, Activ) "
-                "VALUES (%s, %s, %s, %s, %s, %s)",
-                (v["denumire"], v["capitol"], v["sursasector"], v["zecimale"], 1 if implicita else 0,
-                 1 if v["activ"] else 0))
+                "INSERT INTO TZ_Subunitati (Denumire, Capitol, SursaSector, CodProgram, ZecimaleSalarii, Implicita, Activ, "
+                "IdUnitateAccess, An) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s)",
+                (v["denumire"], v["capitol"], v["sursasector"], program_for_source(v["sursasector"]), v["zecimale"],
+                 1 if implicita else 0, 1 if v["activ"] else 0, numar, v["an"] if numar is not None else None))
             idsub = int(cursor.lastrowid)
         else:
             cursor.execute("SELECT Implicita FROM TZ_Subunitati WHERE IdSubunitate = %s FOR UPDATE", (idsub,))
@@ -184,11 +195,14 @@ def post_subunitate():
                 conn.rollback()
                 return json_utf8({"error": "Subunitatea implicită nu poate fi debifată direct: "
                                            "marcați altă subunitate ca implicită."}, 400)
+            # The program follows the source only when the source changes (or none is stored). CodProgram stands BEFORE
+            # SursaSector in the SET list: MariaDB assigns left to right and the test needs the old source.
             cursor.execute(
-                "UPDATE TZ_Subunitati SET Denumire = %s, Capitol = %s, SursaSector = %s, ZecimaleSalarii = %s, "
-                "Implicita = %s, Activ = %s WHERE IdSubunitate = %s",
-                (v["denumire"], v["capitol"], v["sursasector"], v["zecimale"], 1 if implicita else 0,
-                 1 if v["activ"] else 0, idsub))
+                "UPDATE TZ_Subunitati SET Denumire = %s, Capitol = %s, "
+                "CodProgram = IF(SursaSector <> %s OR COALESCE(CodProgram, '') = '', %s, CodProgram), "
+                "SursaSector = %s, ZecimaleSalarii = %s, Implicita = %s, Activ = %s WHERE IdSubunitate = %s",
+                (v["denumire"], v["capitol"], v["sursasector"], program_for_source(v["sursasector"]), v["sursasector"],
+                 v["zecimale"], 1 if implicita else 0, 1 if v["activ"] else 0, idsub))
 
         if implicita:
             cursor.execute("UPDATE TZ_Subunitati SET Implicita = 0 WHERE IdSubunitate <> %s AND Implicita = 1", (idsub,))

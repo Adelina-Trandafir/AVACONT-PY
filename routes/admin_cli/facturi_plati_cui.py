@@ -20,6 +20,7 @@ The same rule as the window (routes/avacont/introducere_date/operatii/facturi_pl
 the rest comes only from TZ_PlatiFacturi.IdEvidentiere (payments of the previous year of Access that point at IdEvidentiereAnterior are not counted).
 """
 import re
+from utils.current_source import UNITS_SQL
 from collections import OrderedDict
 from decimal import Decimal
 
@@ -33,8 +34,7 @@ ZERO = Decimal("0.00")
 
 REQUIRED = {
     "Parteneri": "IdPartener IdUnitate CodPartener DenumirePartener CodFiscal Tip Ascuns",
-    "Unitati": "IdUnitate SursaSector An",
-    "TZ_Subunitati": "IdSubunitate Denumire SursaSector",
+    "TZ_Subunitati": "IdSubunitate Denumire SursaSector IdUnitateAccess An",
     "TZ_NoteC": "IdNota IdSubunitate An NumarNC",
     "TZ_Documente": "IdDocument IdNota NumarDocument DataDocument FelDocument",
     "TZ_Oper": "IdOper IdDocument Tip DataOperatie Explicatie",
@@ -99,7 +99,7 @@ def partners(conn, db, block):
     rows = _rows(conn,
                  "SELECT t.cui, MIN(t.den) AS den, COUNT(*) AS n, GROUP_CONCAT(DISTINCT t.ss ORDER BY t.ss SEPARATOR ', ') AS ss FROM ("
                  "SELECT " + _fiscal_sql("p.CodFiscal") + " AS cui, p.DenumirePartener AS den, u.SursaSector AS ss FROM Parteneri p "
-                 "LEFT JOIN Unitati u ON u.IdUnitate = p.IdUnitate WHERE COALESCE(p.Ascuns, 0) = 0 AND COALESCE(TRIM(p.Tip), '') <> %s) t "
+                 "LEFT JOIN " + UNITS_SQL + " u ON u.IdUnitate = p.IdUnitate WHERE COALESCE(p.Ascuns, 0) = 0 AND COALESCE(TRIM(p.Tip), '') <> %s) t "
                  "WHERE t.cui <> '' AND t.cui <> %s GROUP BY t.cui ORDER BY den, t.cui", (INTERNAL_TIP, unit_cui))
     return block(db, "Parteneri cu CodFiscal", ["codfiscal", "denumire", "parteneri", "SS"],
                  [[r["cui"], r["den"] or "", r["n"], r["ss"] or ""] for r in rows],
@@ -122,7 +122,7 @@ def check(conn, db, param, block):
 
     partners = _rows(conn,
                      "SELECT p.IdPartener, p.IdUnitate, u.SursaSector, u.An, p.CodPartener, p.DenumirePartener, p.CodFiscal, COALESCE(p.Ascuns, 0) AS Ascuns "
-                     "FROM Parteneri p LEFT JOIN Unitati u ON u.IdUnitate = p.IdUnitate WHERE " + _fiscal_sql("p.CodFiscal") + " = %s "
+                     "FROM Parteneri p LEFT JOIN " + UNITS_SQL + " u ON u.IdUnitate = p.IdUnitate WHERE " + _fiscal_sql("p.CodFiscal") + " = %s "
                      "AND COALESCE(TRIM(p.Tip), '') <> %s ORDER BY u.SursaSector, p.IdUnitate, p.IdPartener", (cui, INTERNAL_TIP))
     blocks = [block(db, "Parteneri cu CodFiscal " + cui, ["IdPartener", "IdUnitate", "SS", "an unitate", "cod", "denumire", "CodFiscal", "ascuns"],
                     [[p["IdPartener"], p["IdUnitate"], p["SursaSector"] or "", p["An"] or "", p["CodPartener"], p["DenumirePartener"] or "", p["CodFiscal"] or "",

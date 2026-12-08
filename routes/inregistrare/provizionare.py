@@ -48,6 +48,7 @@ from routes.auth import mailer, password_policy
 from routes.inregistrare import cerere as cerere_mod
 from routes.inregistrare import nume, randuri
 from routes.inregistrare import provizionare_drepturi as drepturi
+from utils.current_source import program_for_source
 from utils.database import get_kbot_provisioning_connection
 
 logger = logging.getLogger(__name__)
@@ -68,11 +69,11 @@ ROL_CONTABIL = "Contabil"
 USER_PRIVILEGES = "SELECT, INSERT, UPDATE, DELETE, EXECUTE"
 _GRANT_PROCEDURE = "`AVACONT_COMUN`.`proc_Provizionare_Grant`"
 
-# D25: CodProgram prefilled per sector. A sector outside these has no known value.
-COD_PROGRAM_BY_SECTOR = {"01": "0000002510", "02": "0000000000"}
-COD_PROGRAM_DEFAULT = "0000000000"
-# `CAI.CodProgram` is varchar(32), the narrowest of the three columns it lands in.
-COD_PROGRAM_MAX_LENGTH = 32
+# D25: CodProgram is prefilled from the sector (utils/current_source.py).
+# `TZ_Subunitati.CodProgram` is varchar(10), the narrowest of the columns it lands in.
+COD_PROGRAM_MAX_LENGTH = 10
+# `TZ_Subunitati.Denumire` is varchar(100).
+SUBUNIT_NAME_MAX_LENGTH = 100
 
 # D13: life of the password link.
 LINK_TTL_HOURS = 24
@@ -462,7 +463,7 @@ def _cod_program(ss_list, overrides) -> dict:
     for ss in ss_list:
         value = overrides.get(ss)
         if value is None:
-            value = COD_PROGRAM_BY_SECTOR.get(ss[:2], COD_PROGRAM_DEFAULT)
+            value = program_for_source(ss)
         value = str(value).strip()
         if not value or len(value) > COD_PROGRAM_MAX_LENGTH or not value.isalnum():
             raise ProvizionareRefuzata(
@@ -653,18 +654,34 @@ def _register_unit(conn, dc, p, undo, say) -> dict:
 # ---------------------------------------------------------------------------
 def _fill_unit_database(dc, p, ids, say):
     """
-    Unitati first (Clasificatii points at it, F7), then every Clasificatii row, in one
-    transaction. No undo of their own: both go with DROP DATABASE.
+    One subunit per sector-source (SLICE-0133-01/05: the classifications point at it, and K-BOT takes the source and
+    the program from it), then every Clasificatii row, in one transaction. No undo of their own: they go with
+    DROP DATABASE. While the template still has the old table `Unitati` (script 3 of the plan not run), its rows are
+    written first, because the classifications may still point at it.
     """
     rows = randuri.build(p["ss"], p["f"], p["e"], ids, p["dictionaries"])
     unit = get_kbot_provisioning_connection(dc)
     try:
         cur = unit.cursor(buffered=True)
+        cur.execute("SELECT COUNT(*) FROM information_schema.TABLES WHERE TABLE_SCHEMA = %s AND TABLE_NAME = 'Unitati'", (dc,))
+        if int(cur.fetchone()[0]):
+            for ss in p["ss"]:
+                cur.execute(
+                    "INSERT INTO Unitati (IdUnitate, Detalii, SursaSector, An, CodProgram) "
+                    "VALUES (%s, %s, %s, %s, %s)",
+                    (ids[ss], p["denumire"], ss, p["an"], p["cod_program"][ss]),
+                )
+        name = p["denumire"][:SUBUNIT_NAME_MAX_LENGTH]
+        if name != p["denumire"]:
+            say(f"Denumirea subunității a fost scurtată la {SUBUNIT_NAME_MAX_LENGTH} de caractere: {name}")
         for ss in p["ss"]:
+            # The chapter is the first one of the subunit's classifications (as in the plan's script 2). The subunit with
+            # the lowest number is the default one.
             cur.execute(
-                "INSERT INTO Unitati (IdUnitate, Detalii, SursaSector, An, CodProgram) "
-                "VALUES (%s, %s, %s, %s, %s)",
-                (ids[ss], p["denumire"], ss, p["an"], p["cod_program"][ss]),
+                "INSERT INTO TZ_Subunitati (Denumire, Capitol, SursaSector, CodProgram, An, Implicita, Activ, "
+                "IdUnitateAccess) VALUES (%s, %s, %s, %s, %s, %s, 1, %s)",
+                (name, min(randuri.capitol_for(f, ss) for f in p["f"]), ss, p["cod_program"][ss], p["an"],
+                 1 if ids[ss] == min(ids.values()) else 0, ids[ss]),
             )
         for start in range(0, len(rows), _BATCH):
             cur.executemany(randuri.INSERT_SQL, rows[start:start + _BATCH])
@@ -678,7 +695,7 @@ def _fill_unit_database(dc, p, ids, say):
         raise
     finally:
         _close(unit)
-    say(f"Pas 5-6: {len(p['ss'])} rânduri Unitati și {len(rows)} clasificații scrise în {dc}.")
+    say(f"Pas 5-6: {len(p['ss'])} subunități și {len(rows)} clasificații scrise în {dc}.")
 
 
 # ---------------------------------------------------------------------------

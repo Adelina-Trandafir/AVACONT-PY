@@ -4,14 +4,13 @@ Programul unui document de fundamentare (FX_DDF.Program) legat de SS-ul datelor 
 
 REGULA (operator, 23.10.2026)
 =============================
-Programul il da SS-ul (sursa + sectorul), NU sesiunea: cu «Ordoneaza dupa data crearii» (modul in care
-lucreaza toti utilizatorii) selectorul de sector / sursa e ascuns, deci SS-ul sesiunii nu spune nimic
+Programul il da SS-ul (sursa + sectorul) datelor, NU sesiunea: subunitatea din bara de titlu nu spune nimic
 despre angajament.
 
-    SS = 01A   ->  0000002510
-    altfel     ->  0000000000
+    orice SS din sectorul 01  ->  0000002510      (operator, 08.12.2026; regula e in utils/current_source.py)
+    altfel                    ->  0000000000
 
-(Acelasi lucru il spune AVACONT_COMUN.DefaProgram: 01A -> 0000002510, 02A / 02E -> 0000000000.)
+(Acelasi lucru il spune AVACONT_COMUN.DefaProgram.)
 
 CE SE COMPARA LA DESCHIDERE (aceeasi cale ca eroarea rezervarilor si a receptiilor)
 ===================================================================================
@@ -40,15 +39,12 @@ from typing import Dict, Iterable, List, Optional
 from flask import request, g, current_app
 
 from routes.auth.guard import require_session
+from utils.current_source import PROGRAM_OTHER_SECTORS as PROGRAM_IMPLICIT, program_for_source
 from utils.database import get_kbot_connection
 
 from . import forexe_bp
 
 logger = logging.getLogger(__name__)
-
-SS_PROGRAM_01A = "01A"
-PROGRAM_01A = "0000002510"
-PROGRAM_IMPLICIT = "0000000000"
 
 TIP_INDICATORI = "IND"
 TIP_REVIZIE = "REV"
@@ -83,18 +79,12 @@ def _json_utf8(payload, status):
 
 
 def program_pentru_surse(surse: Iterable[Optional[str]]) -> Optional[str]:
-    """The program of a set of SSs. No SS at all -> the default («altfel»). 01A together with another SS ->
+    """The program of a set of SSs. No SS at all -> the default («altfel»). SSs that call for both programs ->
     None: the data span programs, nothing is guessed."""
-    unice = {str(s).strip().upper() for s in surse if s is not None and str(s).strip()}
-    are_01a = SS_PROGRAM_01A in unice
-    if are_01a and len(unice) > 1:
+    programe = {program_for_source(s) for s in surse if s is not None and str(s).strip()}
+    if len(programe) > 1:
         return None
-    return PROGRAM_01A if are_01a else PROGRAM_IMPLICIT
-
-
-def program_pentru_ss(ss: Optional[str]) -> str:
-    """The program of ONE SS (never ambiguous)."""
-    return PROGRAM_01A if str(ss or "").strip().upper() == SS_PROGRAM_01A else PROGRAM_IMPLICIT
+    return programe.pop() if programe else PROGRAM_IMPLICIT
 
 
 def aceleasi_programe(a: Optional[str], b: Optional[str]) -> bool:
@@ -183,12 +173,12 @@ def gaseste_programe_gresite(cursor, cod: Optional[str] = None) -> Dict[str, dic
         if indicatori:
             locuri.append((TIP_INDICATORI, "", ",".join(indicatori), programe_ind))
         for tip, numar, ss in a["dovezi"]:
-            locuri.append((tip, numar, ss, program_pentru_ss(ss)))
+            locuri.append((tip, numar, ss, program_for_source(ss)))
         if not locuri:
             continue
         dovezi = []
         for tip, numar, ss, program in locuri:
-            # Indicators on 01A together with another SS span programs: that is always a disagreement.
+            # Indicators that call for both programs: that is always a disagreement.
             if program is None:
                 dovezi.append({"tip": tip, "numar": numar, "ss": ss, "program": ""})
             elif not aceleasi_programe(a["actual"], program):

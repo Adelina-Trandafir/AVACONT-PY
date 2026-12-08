@@ -1622,7 +1622,7 @@ def valideaza_graf(cursor, sarcina: dict) -> None:
                                       "Clasificația {} nu există în nomenclator."))
     motive.extend(_verifica_existenta(cursor, "FX_Indicatori", "CodAI", cod_ai_ceruti,
                                       "Indicatorul «{}» nu există (CodAI)."))
-    motive.extend(_verifica_existenta(cursor, "Unitati", "IdUnitate", id_unitati_cerute,
+    motive.extend(_verifica_existenta(cursor, "TZ_Subunitati", "IdUnitateAccess", id_unitati_cerute,
                                       "Unitatea {} nu există."))
 
     if motive:

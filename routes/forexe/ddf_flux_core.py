@@ -24,7 +24,9 @@ import json
 import logging
 import re
 
+import mysql.connector
 from flask import current_app, g, request
+from mysql.connector import errorcode
 
 from utils.database import get_kbot_connection
 
@@ -272,20 +274,62 @@ def ddf_a_ajuns_la_director(revizie: dict) -> bool:
     return {"A", "B"} <= semnate and bool(revizie.get("pdf_sha256")) and trimisa
 
 
-def ord_a_ajuns_la_director(ordonantare: dict) -> bool:
-    """Signed by the ordonator already, or both mandatory signatures before theirs (AB and CD) on a
-    PDF stored on the server."""
+# ORD0-01 (operator, 08.12.2026): the signature order of an ordonantare, which is also its minimum:
+# 1 specialist department, 2 the person with CAB / Forexebug access, 3 own preventive financial
+# control, then the credit orderer (form field 5). FX_ORD.Semnatura keeps fields 1-2 as one mark
+# («AB») and 3-4 as another («CD»), so each field is read from the signature log.
+ORD_FIELDS_BEFORE_APPROVAL = (1, 2, 3)
+
+
+def ord_fields_signed_sql(k_alias: str) -> str:
+    """SQL conditions: the signatures before the approval are logged for `<k_alias>.IDORDP`."""
+    return "".join(
+        " AND EXISTS (SELECT 1 FROM FX_PDF_SEMNATURI s "
+        f"             WHERE s.IDORDP = {k_alias}.IDORDP "
+        f"               AND s.Camp REGEXP 'SignatureField{k_field}([^0-9]|$)') "
+        for k_field in ORD_FIELDS_BEFORE_APPROVAL)
+
+
+def _ords_with_fields_signed(k_db_name: str, k_ids: list) -> set:
+    """The keys among `k_ids` that carry the signatures before the approval. None without the log."""
+    if not k_ids:
+        return set()
+    k_connection = None
+    try:
+        k_connection = get_kbot_connection(k_db_name)
+        k_cursor = k_connection.cursor()
+        k_marks = ", ".join(["%s"] * len(k_ids))
+        k_cursor.execute(
+            f"SELECT o.IDORDP FROM FX_ORD o WHERE o.IDORDP IN ({k_marks})" + ord_fields_signed_sql("o"),
+            tuple(k_ids))
+        return {k_row[0] for k_row in k_cursor.fetchall()}
+    except mysql.connector.Error as k_error:
+        if k_error.errno != errorcode.ER_NO_SUCH_TABLE:
+            logger.error("[forexe.ddf_flux] %s: ordonantare signatures could not be read: %s",
+                         k_db_name, k_error)
+            raise
+        logger.info("[forexe.ddf_flux] %s: no signature log: %s", k_db_name, k_error)
+        return set()
+    finally:
+        if k_connection is not None:
+            k_connection.close()
+
+
+def ord_a_ajuns_la_director(ordonantare: dict, k_fields_signed: bool) -> bool:
+    """Signed by the ordonator already, or waiting for that signature: the earlier ones logged and
+    marked on a PDF stored on the server."""
     semnate = _semnate(ordonantare.get("semnatura"))
     if "Ordonator" in semnate:
         return True
-    return {"AB", "CD"} <= semnate and bool(ordonantare.get("pdf_sha256"))
+    return k_fields_signed and {"AB", "CD"} <= semnate and bool(ordonantare.get("pdf_sha256"))
 
 
 def filtreaza_ord(ordonantari: list, linii: list):
     """The ORD read of a director keeps only what has reached them; everybody else gets it whole."""
     if rol_sesiune() != ROL_DIRECTOR:
         return ordonantari, linii
-    ramase = {o["idordp"] for o in ordonantari if ord_a_ajuns_la_director(o)}
+    k_signed = _ords_with_fields_signed(g.session.db_name, [o["idordp"] for o in ordonantari])
+    ramase = {o["idordp"] for o in ordonantari if ord_a_ajuns_la_director(o, o["idordp"] in k_signed)}
     return ([o for o in ordonantari if o["idordp"] in ramase],
             [x for x in linii if x.get("idordp") in ramase])
 

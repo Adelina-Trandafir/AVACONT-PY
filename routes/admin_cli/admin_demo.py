@@ -185,7 +185,7 @@ def build_plan(conn, source):
     # the sector-sources of the source that 000_DEMO has no login combination for
     try:
         have_ss = {r["SS"].casefold() for r in _rows(conn, "SELECT SS FROM `%s`.`Unitati_Ani` WHERE DC = %%s" % COMMON_DB, (TARGET_DB,))}
-        for r in _rows(conn, "SELECT DISTINCT SursaSector AS ss FROM %s.`Unitati`" % _q(src)):
+        for r in _rows(conn, "SELECT DISTINCT SursaSector AS ss FROM %s.`TZ_Subunitati`" % _q(src)):
             if (r["ss"] or "").casefold() not in have_ss:
                 warnings.append("Sursa are datele sectorului-sursa %s, dar %s nu il are in %s.Unitati_Ani: nu se poate alege la login."
                                 % (r["ss"], TARGET_DB, COMMON_DB))

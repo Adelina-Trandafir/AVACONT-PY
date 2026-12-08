@@ -649,7 +649,7 @@ def post_ddf_genereaza():
                 "comp": "",
                 "data_creare": _iso_zi(angajament.get("DataCreare")),
                 "dc": dc,
-                # Slice 0114-27 (operator, 23.10.2026): from the SS of the indicators (01A -> 0000002510,
+                # Slice 0114-27 (operator, 23.10.2026): from the SS of the indicators (sector 01 -> 0000002510,
                 # otherwise 0000000000), never the fixed first item and never the session's.
                 "program": program_pentru_angajament(cursor, cod),
                 "data_def": _iso_zi(angajament.get("DataDefinitivare")),
@@ -1395,7 +1395,7 @@ def get_ddf_comp():
 #
 # A section-A line takes its SS (Sursa + Sectorul, the `DefaSursaSector.SursaSector` code and
 # `Clasificatii.SS`) from the document's program: `AVACONT_COMUN.DefaProgram` lists, per
-# program, the SSs it may use (0000000000 -> 02A, 02E; 0000002510 -> 01A). Common to every
+# program, the SSs it may use (0000000000 -> 02A, 02E; 0000002510 -> every sector 01 source). Common to every
 # unit, so it is read from AVACONT_COMUN and returned whole -- a handful of rows; the client
 # keeps the ones of the header's program.
 _SQL_SURSE_PROGRAM = (

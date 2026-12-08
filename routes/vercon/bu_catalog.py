@@ -1,6 +1,7 @@
 """Destination accounts, supplier and nomenclature for a BU."""
 from decimal import Decimal
 
+from utils.current_source import units_source
 from utils import vercon_suppliers as suppliers
 from utils.clock import utc_now
 
@@ -39,9 +40,9 @@ def supplier(cursor, ctx, request_id):
     partner = suppliers.find(cursor, fiscal)
     if partner:
         return fiscal, partner['DenumirePartener'] or identity['name']
-    # Parteneri requires a local Unitati row. Prefer the principal sector
+    # Parteneri requires a local unit. Prefer the principal sector
     # and serialize automatic inserts of this fiscal identity.
-    unit = _one(cursor, "SELECT IdUnitate FROM Unitati WHERE Ascuns=0 "
+    unit = _one(cursor, "SELECT IdUnitate FROM " + units_source(cursor) + " U WHERE Ascuns=0 "
                 "ORDER BY (SursaSector='01A') DESC,An DESC,IdUnitate LIMIT 1 FOR UPDATE", ())
     if not unit:
         raise NomError('BU_SUPPLIER', 'Nomenclatorul de furnizori nu are o unitate locală activă.', 409)

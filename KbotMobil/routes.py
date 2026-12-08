@@ -9,7 +9,7 @@ from werkzeug.exceptions import BadRequest
 from routes.auth.session_store import STORE
 from routes.portal.portal import _fail, _json, portal_login, portal_verifica
 
-from . import passkeys, push
+from . import diagnostic, passkeys, push
 from .documents import citeste_lista
 from .session import NOTA, cu_sesiune, preia_autentificare_portal
 from .settings import origine_passkey, setari_push
@@ -19,7 +19,7 @@ logger = logging.getLogger(__name__)
 mobile_bp = Blueprint("kbot_mobil", __name__)
 _WEB = Path(__file__).with_name("web")
 _FISIERE = {
-    "app.js", "passkey.js", "push-client.js", "service-worker.js", "manifest.webmanifest",
+    "app.js", "diagnostic.js", "passkey.js", "push-client.js", "service-worker.js", "manifest.webmanifest",
     "app.css", "layout.css", "documents.css", "icon-192.png",
 }
 
@@ -126,11 +126,14 @@ def documente():
         "expira_in": max(0, g.mobil["expira_la"] - time.time()),
         "poate_inregistra_cheie": g.mobil["prin_parola"],
         "are_cheie_activa": are_cheie_activa,
+        # The card names the unit only for an account that has more than one.
+        "mai_multe_unitati": len({k_unit["DC"] for k_unit in g.mobil_unitati}) > 1,
         "documente": [{
-            "unitate": rand["unitate"], "obiect": rand["obiect"], "cod": rand["cod"],
+            "tip": rand["tip"], "unitate": rand["unitate"], "obiect": rand["obiect"], "cod": rand["cod"],
             "revizie": rand["revizie"], "data_document": rand["data_document"],
             "creat_la": rand.get("creat_la"), "inregistrat_la": rand.get("inregistrat_la"),
-            "rol_autor": rand.get("rol_autor"),
+            "nume_angajament": rand.get("nume_angajament"),
+            "rol_autor": rand.get("rol_autor"), "email_autor": rand.get("email_autor"),
         } for rand in randuri],
         "unitati_necitite": list(necitite.values()),
     })
@@ -169,6 +172,17 @@ def dezactiveaza_notificari():
     if endpoint:
         push.sterge_abonament(g.mobil["cont"], endpoint)
     return _json({"activ": False})
+
+
+@mobile_bp.post("/api/kbot-mobil/diagnostic")
+@cu_sesiune
+def diagnostic_telefon():
+    date = _date(32768)
+    diagnostic.scrie(g.mobil["cont"], request.remote_addr, date, {
+        "user_agent": request.headers.get("User-Agent", ""),
+        "push_configured": bool(setari_push()),
+    })
+    return _json({"ok": True})
 
 
 @mobile_bp.post("/api/kbot-mobil/iesire")

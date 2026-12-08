@@ -6,6 +6,7 @@ with ONE difference on purpose: the `{...}` tag is read as key=value pairs, so a
 (`{u=<email> dc=<db>}`, no `s=`) is attributed to its user and database too.
 
   api_server.log / api_server_vba.log / schema_sync.log   one entry per header line (+ traceback lines)
+  kbot_mobil_telefon.log                                  same, one entry per phone report (MB01-12)
   forexe_timing.log / asociere.log                        one entry per `====` block
   gunicorn error.log / help_feedback.log / one_time.log   raw lines (no common format)
   gunicorn access.log                                     one entry per request (only the last ACCESS_TAIL_BYTES are read)
@@ -75,6 +76,7 @@ def files():
         "gunicorn": ("gunicorn error.log", error_path, 0, "raw"),
         "access": ("gunicorn access.log", access_path, 0, "access"),
         "feedback": ("help_feedback.log", os.path.join(app_root, "help_feedback.log"), 0, "raw"),
+        "mobil": ("kbot_mobil_telefon.log", os.path.join(app_root, "kbot_mobil_telefon.log"), 3, "lines"),
         "onetime": ("one_time.log", os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "one_time", "one_time.log"),
                     0, "raw"),
     }

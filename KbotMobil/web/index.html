@@ -23,6 +23,13 @@
     <p id="status" class="status" role="status" aria-live="polite">Se deschide aplicația…</p>
     <p id="eroare" class="eroare" role="alert" hidden></p>
 
+    <!-- The only screen shown in Samsung Internet. -->
+    <section id="samsung" class="panou" hidden>
+      <p>KBOT Mobil trebuie folosit în Chrome. În Samsung Internet, notificările care te anunță că ai documente de semnat pot să nu se activeze.</p>
+      <p id="samsung-pasi"></p>
+      <button id="deschide-chrome" type="button" class="principal">Deschide în Chrome</button>
+    </section>
+
     <section id="autentificare" class="panou" hidden>
       <form id="formular-parola">
         <label for="email">Adresa de e-mail KBOT</label>
@@ -61,6 +68,8 @@
           <input id="notificari" type="checkbox" aria-describedby="notificari-info" disabled>
         </div>
         <p id="notificari-info" class="status" role="status"></p>
+        <button id="trimite-diagnostic" type="button" class="secundar">Trimite datele telefonului</button>
+        <p id="diagnostic-info" class="status" role="status"></p>
         <button id="iesire" type="button" class="secundar">Deconectează-te</button>
       </details>
     </section>

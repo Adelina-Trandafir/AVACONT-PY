@@ -24,6 +24,7 @@ from decimal import Decimal, InvalidOperation
 from flask import g, request
 
 from routes.auth.guard import require_session
+from utils.current_source import UNITS_SQL
 from utils.database import get_kbot_connection
 from utils.partner_accounts import normalize_cui, unit_cui
 
@@ -45,7 +46,7 @@ _CODURI = ("cod_sec_bug", "cod_sfin", "cf_cap", "cf_scap", "cf_par", "ce_titlu",
 
 _SQL_CLSF = (
     "SELECT IDClsf FROM Clasificatii WHERE SS = %s AND ClsfF = %s AND ClsfE = %s AND IdUnitate IN "
-    "(SELECT IdUnitate FROM Unitati WHERE SursaSector = %s AND An = %s AND COALESCE(Ascuns, 0) = 0 AND Proiect = 0)"
+    "(SELECT IdUnitate FROM " + UNITS_SQL + " U WHERE SursaSector = %s AND An = %s AND Ascuns = 0 AND Proiect = 0)"
 )
 _SQL_CLSF_VENIT = (
     "SELECT IdClsfV FROM Clasificatii_Venituri WHERE SS = %s AND Capitol = %s AND SubCapitol = %s AND Paragraf = %s"

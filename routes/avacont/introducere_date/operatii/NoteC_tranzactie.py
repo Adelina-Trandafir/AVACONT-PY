@@ -6,6 +6,7 @@ from contextlib import contextmanager
 from decimal import Decimal
 from hashlib import sha256
 
+from utils.current_source import UNITS_SQL
 from utils.database import get_kbot_connection
 
 logger = logging.getLogger(__name__)
@@ -26,9 +27,9 @@ SQL_PLATI_PE_EVIDENTA = (
     "JOIN TZ_NoteC noa ON noa.IdNota = doa.IdNota WHERE o.IdOperatieAccess IS NOT NULL AND pfa.IdEvidentiereAnterior = o.IdOperatieAccess "
     "AND noa.IdSubunitate = n.IdSubunitate AND noa.An = n.An + 1))")
 
-# The unit of Parteneri.IdUnitate: one row of Unitati per sector+source and year, and every partner is kept once per unit (the same partner shows up once for each
+# The unit of Parteneri.IdUnitate: one subunit per sector+source and year, and every partner is kept once per unit (the same partner shows up once for each
 # sector+source and year). A window that works on ONE sector+source and year offers only the partners of that unit, else each partner would be offered several times.
-SQL_UNITATI_SURSEI = "SELECT IdUnitate FROM Unitati WHERE SursaSector = %s AND An = %s AND COALESCE(Ascuns, 0) = 0"
+SQL_UNITATI_SURSEI = "SELECT IdUnitate FROM " + UNITS_SQL + " U WHERE SursaSector = %s AND An = %s AND Ascuns = 0"
 
 
 class NoteCEroare(Exception):

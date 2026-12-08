@@ -89,6 +89,7 @@ from routes.auth.guard import require_session
 from routes.inregistrare import anaf
 from utils import furnizori, partner_beneficiari, persoane
 from utils import partner_accounts as accounts
+from utils.current_source import UNITS_SQL
 from utils.database import get_kbot_connection, get_kbot_comun_connection
 from utils.unitati_proiect import not_project
 
@@ -120,7 +121,7 @@ _SQL_PARTNERS_HEAD = (
     "       P.CodFiscal, P.Adresa, P.Tip, P.Ascuns, P.IdFurnizor, "
     f"      {_ACTIVE_BY_ID} AS ActivId, "
     f"      {_ACTIVE} AS Activ "
-    "  FROM Parteneri P LEFT JOIN Unitati U ON U.IdUnitate = P.IdUnitate "
+    "  FROM Parteneri P LEFT JOIN " + UNITS_SQL + " U ON U.IdUnitate = P.IdUnitate "
 )
 _SQL_PARTNERS_ORDER = " ORDER BY (COALESCE(P.Ascuns, 0) <> 0), P.IdPartener"
 _SQL_SUPPLIERS = (
@@ -137,7 +138,7 @@ _SQL_CLSF = (
     "SELECT IDClsf, Clsf, Denumire, SS, IdUnitate FROM Clasificatii WHERE " + not_project("Clasificatii.IdUnitate") +
     " ORDER BY Clsf, SS"
 )
-_SQL_UNITS = "SELECT IdUnitate, SursaSector FROM Unitati ORDER BY IdUnitate"
+_SQL_UNITS = "SELECT IdUnitate, SursaSector FROM " + UNITS_SQL + " U ORDER BY IdUnitate"
 _ER_NO_TABLE = 1146
 
 _SQL_ONE = "SELECT IdPartener, IdUnitate, CodPartener, CodFiscal, Tip, IdFurnizor FROM Parteneri WHERE IdPartener = %s"
@@ -157,7 +158,7 @@ _SQL_UPDATE = (
     "Adresa = %s, Ascuns = %s, IdFurnizor = %s WHERE IdPartener = %s"
 )
 _SQL_DELETE = "DELETE FROM Parteneri WHERE IdPartener = %s"
-_SQL_UNIT_OF_SS = "SELECT IdUnitate FROM Unitati WHERE SursaSector = %s ORDER BY IdUnitate"
+_SQL_UNIT_OF_SS = "SELECT IdUnitate FROM " + UNITS_SQL + " U WHERE SursaSector = %s ORDER BY IdUnitate"
 
 # Parteneri.CodPartener is varchar(50); the other text columns are varchar(255).
 _MAX = {"cod_partener": 50}

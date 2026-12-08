@@ -5,7 +5,7 @@ Tables: Clasificatii_Venituri (the classifications, Capitol / SubCapitol / Parag
 classification for a unit and a year as VERSIONS, the model of Clasificatii_Buget) and Clasificatii_Venituri_Rectificari (the corrections).
 DDL: sql/AVACONT/Configurari/ClasificatiiVenituri/AV01_11_clasificatii_venituri_buget.sql.
 
-The BUDGET belongs to a UNIT: the row of `Unitati` named by a sector+source ("ss", the title bar of the main window) and the year ("an").
+The BUDGET belongs to a UNIT: the subunit (`TZ_Subunitati`) named by a sector+source ("ss", the title bar of the main window) and the year ("an").
 A request that needs the unit and gets no concrete sector+source (the title bar on «Toate») is refused with a Romanian message.
 
 CHILD SUBUNITS: a child subunit (TZ_Subunitati.IdSubunitateParinte, as the transfer from Access leaves it) has the SAME sector+source as its parent, so it works on
@@ -55,6 +55,7 @@ from flask import g, request
 from mysql.connector import errorcode
 
 from routes.auth.guard import require_session
+from utils.current_source import UNITS_SQL
 from utils.database import COMMON_DB, get_kbot_connection
 from utils.subunitati_copil import child_sources
 
@@ -92,7 +93,7 @@ _SQL_INSERT = (
     "INSERT INTO Clasificatii_Venituri (IdClsfV, SS, Capitol, SubCapitol, Paragraf, Denumire) VALUES (%s, %s, %s, %s, %s, %s)"
 )
 _SQL_ONE = "SELECT IdClsfV FROM Clasificatii_Venituri WHERE IdClsfV = %s"
-_SQL_UNIT = "SELECT IdUnitate FROM Unitati WHERE SursaSector = %s AND An = %s AND COALESCE(Ascuns, 0) = 0 AND Proiect = 0"
+_SQL_UNIT = "SELECT IdUnitate FROM " + UNITS_SQL + " U WHERE SursaSector = %s AND An = %s AND Ascuns = 0 AND Proiect = 0"
 
 _SQL_BUDGETS = (
     "SELECT IdBuget, DataInceput, Trim1, Trim2, Trim3, Trim4 FROM Clasificatii_Venituri_Buget "

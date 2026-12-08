@@ -102,6 +102,7 @@ import mysql.connector
 from flask import request, g, current_app
 
 from routes.auth.guard import require_session
+from utils.current_source import UNITS_SQL
 from utils.database import COMMON_DB, get_kbot_connection
 # Cronometrul, in `forexe_timing.log` (vezi utils/timing.py). Ruta asta e a doua
 # jumatate a ingestiei: parsare XML plus scrieri rand cu rand, deci despartirea
@@ -363,7 +364,7 @@ class _Nomenclatoare:
 
     def _incarca_unitati(self):
         """SursaSector -> IdUnitate. Portul lui gUnitati.IdUnitatePentru(Sursa)."""
-        self._cursor.execute("SELECT SursaSector, IdUnitate FROM Unitati WHERE Proiect = 0")
+        self._cursor.execute("SELECT SursaSector, IdUnitate FROM " + UNITS_SQL + " U WHERE Proiect = 0")
         return {str(ss): int(idu) for (ss, idu) in self._cursor.fetchall()}
 
     @property

@@ -17,7 +17,8 @@ A revision is waiting when:
     it (`Incarcat` / `Preluat` -- the revisions sent before slice 0081), and
   * `Semnatura` carries A and B and not Ordonator.
 DIR1-05, the same answer also carries:
-  * `ordonantari`: PDF on the server, `Semnatura` with AB and CD and not Ordonator;
+  * `ordonantari` (ORD0-01): PDF on the server, signature fields 1, 2 and 3 logged, `Semnatura`
+    with AB and CD and not Ordonator (ddf_flux_core.ord_fields_signed_sql);
   * `note_cab` (CAB0-08): the director signs a CAB correction note FIRST, so a note is waiting as
     soon as it is saved -- no S1 signature and not uploaded into FOREXE; it may have no PDF at all
     (the director's K-BOT makes it).
@@ -35,6 +36,7 @@ from routes.auth.guard import require_session
 from utils.database import get_kbot_comun_connection, get_kbot_connection
 
 from . import forexe_bp
+from .ddf_flux_core import ord_fields_signed_sql
 from .ddf_stare import STAGE_FINAL_PDF, are_stare_trimitere
 
 logger = logging.getLogger(__name__)
@@ -76,12 +78,13 @@ _SQL_ORD_DE_SEMNAT = (
     " WHERE FIND_IN_SET('AB', REPLACE(COALESCE(o.Semnatura, ''), ' ', '')) > 0 "
     "   AND FIND_IN_SET('CD', REPLACE(COALESCE(o.Semnatura, ''), ' ', '')) > 0 "
     "   AND FIND_IN_SET('Ordonator', REPLACE(COALESCE(o.Semnatura, ''), ' ', '')) = 0 "
+    + ord_fields_signed_sql("o") +
     " ORDER BY o.DataORD, o.NrORD"
 )
 
 # CAB0-08. One row per note: `FX_NoteCAB_PDF.IDNC` is unique, the corrections are read by scalar
 # subqueries. The total is what the note window shows: minus the sum of the (negative) storno amounts.
-_SQL_NOTE_DE_SEMNAT = (
+_SQL_NOTE_SELECT = (
     "SELECT n.IDNC, n.NrNota, n.DataNota, "
     "       (SELECT MIN(k.CodAngajament) FROM FX_NoteCAB_Corectii k WHERE k.IDNC = n.IDNC) AS Cod, "
     "       (SELECT k.Explicatii FROM FX_NoteCAB_Corectii k WHERE k.IDNC = n.IDNC "
@@ -90,7 +93,16 @@ _SQL_NOTE_DE_SEMNAT = (
     "       COALESCE((SELECT -SUM(k.Suma) FROM FX_NoteCAB_Corectii k WHERE k.IDNC = n.IDNC), 0) AS Total "
     "  FROM FX_NoteCAB n "
     "  LEFT JOIN FX_NoteCAB_PDF p ON p.IDNC = n.IDNC "
+)
+_SQL_NOTE_DE_SEMNAT = _SQL_NOTE_SELECT + (
     " WHERE FIND_IN_SET('S1', REPLACE(COALESCE(n.Semnatura, ''), ' ', '')) = 0 "
+    "   AND COALESCE(n.Trimis, 0) = 0 "
+    " ORDER BY n.DataNota, n.NrNota"
+)
+# MB01-14: the accountant signs second, so a note waits for them once it carries S1 (KBOT Mobil).
+SQL_NOTE_S2_PENDING = _SQL_NOTE_SELECT + (
+    " WHERE FIND_IN_SET('S1', REPLACE(COALESCE(n.Semnatura, ''), ' ', '')) > 0 "
+    "   AND FIND_IN_SET('S2', REPLACE(COALESCE(n.Semnatura, ''), ' ', '')) = 0 "
     "   AND COALESCE(n.Trimis, 0) = 0 "
     " ORDER BY n.DataNota, n.NrNota"
 )

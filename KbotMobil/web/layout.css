@@ -91,6 +91,7 @@ button:disabled, input:disabled { opacity: .6; cursor: default; }
 .status { color: var(--secundar); line-height: 1.45; }
 .instalare { margin-bottom: .85rem; }
 .instalare .status:not(:empty) { margin-top: .5rem; }
+#samsung p { line-height: 1.45; margin-bottom: .85rem; }
 main > .status:not(:empty), .eroare { margin-bottom: .85rem; }
 
 .eroare, .avertizare {

@@ -1,6 +1,6 @@
 # utils/unitati_proiect.py
 """
-Project units (slice AV24-01, `Unitati.Proiect`, sql/AV24_01_unitati_proiect.sql).
+Project units (slice AV24-01; since SLICE-0133-05 the mark is `TZ_Subunitati.Proiect`).
 
 A project unit has no classifications of its own as far as K-BOT is concerned: they are not offered, not shown and not
 matched; the classification of the unit that is NOT a project, on the same sector+source, is the one used. The rows of
@@ -21,4 +21,4 @@ def not_project(unit_column: str) -> str:
     """
     if "." not in unit_column:
         raise ValueError(f"Coloana unitatii trebuie calificata: {unit_column!r}")
-    return f"NOT EXISTS (SELECT 1 FROM Unitati PU WHERE PU.IdUnitate = {unit_column} AND PU.Proiect = 1)"
+    return f"NOT EXISTS (SELECT 1 FROM TZ_Subunitati PU WHERE PU.IdUnitateAccess = {unit_column} AND PU.Proiect = 1)"

@@ -8,6 +8,7 @@ from urllib.parse import urlsplit
 
 from mysql.connector import DatabaseError
 
+from .documents import DOC_DDF
 from .storage import amprenta, tranzactie
 
 
@@ -57,7 +58,11 @@ def valideaza_abonament(v_date):
 def stare_atribuiri(v_documente):
     rezultat = {}
     for rand in v_documente:
-        identitate = json.dumps([rand["idrev"], rand["rol_destinatar"], rand["semnaturi"]], separators=(",", ":"))
+        k_parts = [rand["idrev"], rand["rol_destinatar"], rand["semnaturi"]]
+        # DDF keeps its old form, so the state already stored does not announce those again.
+        if rand["tip"] != DOC_DDF:
+            k_parts.insert(0, rand["tip"])
+        identitate = json.dumps(k_parts, separators=(",", ":"))
         rezultat.setdefault(rand["db_name"], []).append(identitate)
     return {db: sorted(randuri) for db, randuri in rezultat.items()}
 

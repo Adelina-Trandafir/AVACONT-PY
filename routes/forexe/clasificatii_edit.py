@@ -77,6 +77,7 @@ from routes.auth.guard import require_session
 from routes.inregistrare import nomenclatoare as registration_lists
 from routes.inregistrare import randuri
 from utils import clsf_pair
+from utils.current_source import UNITS_SQL
 from utils.database import COMMON_DB, get_kbot_connection
 from utils.subunitati_copil import child_sources
 from utils.unitati_proiect import not_project
@@ -93,7 +94,7 @@ _SQL_ITEMS = (
     "SELECT C.IDClsf, C.IdUnitate, C.IdClsfAcc, C.Capitol, C.Subcapitol, C.Articol, C.Alineat, C.Denumire, C.SS, C.Clsf, "
     "       EXISTS (SELECT 1 FROM FX_Indicatori_Buget F WHERE F.IdClsf = C.IDClsf) AS InForexe "
     "  FROM Clasificatii C "
-    "  LEFT JOIN Unitati U ON U.IdUnitate = C.IdUnitate "
+    "  LEFT JOIN " + UNITS_SQL + " U ON U.IdUnitate = C.IdUnitate "
     " WHERE COALESCE(U.Ascuns, 0) = 0 AND COALESCE(U.Proiect, 0) = 0 "
     " ORDER BY C.Capitol, C.Subcapitol, C.Articol, C.Alineat"
 )
@@ -146,7 +147,7 @@ _SQL_CORRECTION_INSERT = (
 )
 _SQL_CORRECTION_DELETE = "DELETE FROM Clasificatii_Rectificari WHERE ID = %s AND IdClsf = %s"
 
-_SQL_UNITS = "SELECT IdUnitate, SursaSector, An FROM Unitati WHERE COALESCE(Ascuns, 0) = 0 AND Proiect = 0"
+_SQL_UNITS = "SELECT IdUnitate, SursaSector, An FROM " + UNITS_SQL + " U WHERE Ascuns = 0 AND Proiect = 0"
 _SQL_EXISTS = (
     "SELECT 1 FROM Clasificatii "
     " WHERE IdUnitate = %s AND Capitol = %s AND Subcapitol = %s AND Articol = %s AND Alineat = %s "
@@ -800,7 +801,7 @@ def _rollback(conn):
 _SQL_CHECK_CLASSIFICATIONS = (
     "SELECT C.IDClsf, C.IdUnitate, C.Clsf, C.Denumire, C.SS "
     "  FROM Clasificatii C "
-    "  LEFT JOIN Unitati U ON U.IdUnitate = C.IdUnitate "
+    "  LEFT JOIN " + UNITS_SQL + " U ON U.IdUnitate = C.IdUnitate "
     " WHERE COALESCE(U.Ascuns, 0) = 0 AND COALESCE(U.Proiect, 0) = 0 "
     " ORDER BY C.Capitol, C.Subcapitol, C.Articol, C.Alineat"
 )

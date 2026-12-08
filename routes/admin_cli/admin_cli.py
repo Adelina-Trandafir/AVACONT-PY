@@ -599,7 +599,7 @@ def _c_vercon_arhiva_anulate(conn, db, param):
 
 def _c_avacont_golire(conn, db, param):
     """AVACONT, WRITES, IRREVERSIBLE: empties every accounting table (TZ_, Burse_, Sablon_, Salarii) and EF_PrimiteOperatii of ONE unit database so the accounting data can be migrated again
-    (routes/admin_cli/avacont_wipe.py); the typed value must be the database name."""
+    (routes/admin_cli/avacont_wipe.py); TZ_Subunitati is kept (ME01-54); the typed value must be the database name."""
     from routes.admin_cli.avacont_wipe import wipe
     return wipe(conn, db, param, _block)
 
@@ -713,8 +713,8 @@ COMMANDS = {
                               "(NIR, FCS, BC, BR, BP, BT, BS, BU, liste de alimente): dispar din arbori, iar numerele lor se elibereaza. Documentele care nu se pot muta "
                               "raman neatinse si sunt listate. Cere numele bazei scris ca confirmare si tabela din sql/VC14_04_ARHIVA_ANULATE.sql.", True, _c_vercon_arhiva_anulate),
     "avacont_golire": ("Golire date contabile (TZ_, Burse_, Sablon_, Salarii, legaturi EF)", "Goleste TOATE tabelele TZ_, Burse_, Sablon_ si Salarii ale bazei alese (note, documente, operatii, plan de conturi, "
-                       "solduri, jurnale, sabloane, subunitati, OP-uri, setari, burse) si legaturile facturilor primite cu operatiile (EF_PrimiteOperatii), ca "
-                       "datele contabile sa poata fi migrate din nou. Parteneri, Clasificatii, FX_, AD_, VC_ si restul EF_ nu se ating. "
+                       "solduri, jurnale, sabloane, OP-uri, setari, burse) si legaturile facturilor primite cu operatiile (EF_PrimiteOperatii), ca "
+                       "datele contabile sa poata fi migrate din nou. Subunitatile, Parteneri, Clasificatii, FX_, AD_, VC_ si restul EF_ nu se ating. "
                        "SCRIE si NU se poate anula; cere o baza anume si numele ei scris ca confirmare.", True, _c_avacont_golire),
     "angajament_analiza": ("Analiza stergere angajament (fara EF)", "Arata ce s-ar sterge pentru un cod de angajament, tabela cu tabela (indicatori, "
                            "istoric, documente de fundamentare, rezervari, receptii, plati, ordonantari, corectii de note CAB) si ce ramane (tabelele EF_, "

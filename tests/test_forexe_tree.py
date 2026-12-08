@@ -33,7 +33,7 @@ Q = f"{URL}?an={AN}&ss={SS}"
 # Every key the wire contract promises (mirrors GetTreeRow on the VB.NET side).
 ROW_KEYS = (
     "CodAngajament", "IDDF", "Descriere", "Stare", "DataCreare", "DataDefinitivare",
-    "Incarcat", "Preluat", "Salarii", "Ascuns", "Surse",
+    "Incarcat", "Preluat", "IdTip", "TipAngajament", "Ascuns", "Surse",
     "AreIndicatori", "AreIstoric", "AreRevizii", "AreRezervari", "AreReceptii",
     "ArePlati", "AreDDF", "ArePartener", "AreOrd", "AreExtrase",
 )
