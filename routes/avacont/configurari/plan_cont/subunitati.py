@@ -59,7 +59,7 @@ _SQL_CAPBAR = (
     _SQL_SUBUNITATI + ", NULL AS IdUnitate, NULL AS An FROM TZ_Subunitati S "
     "UNION ALL "
     "SELECT NULL, U.Detalii, NULL, U.SursaSector, NULL, NULL, NULL, NULL, U.IdUnitate, U.An "
-    "FROM Unitati U WHERE COALESCE(U.Ascuns, 0) = 0 AND NOT EXISTS (SELECT 1 FROM TZ_Subunitati) "
+    "FROM Unitati U WHERE COALESCE(U.Ascuns, 0) = 0 AND U.Proiect = 0 AND NOT EXISTS (SELECT 1 FROM TZ_Subunitati) "
     "ORDER BY Capitol, IdSubunitate"
 )
 

@@ -112,6 +112,7 @@ from flask import request, g, current_app
 
 from routes.auth.guard import require_session
 from utils.database import get_kbot_connection, get_kbot_comun_connection
+from utils.unitati_proiect import not_project
 
 from . import forexe_bp, partner_links
 from .budget_on_day import BudgetByDay
@@ -1184,6 +1185,7 @@ _SQL_CLSF_ACELASI_TITLU = (
     "   AND C.IDClsf NOT IN (SELECT CC.IDClsf FROM Clasificatii CC "
     "                          JOIN FX_Indicatori I ON CC.IDClsf = I.IdClsf "
     "                         WHERE I.CodAngajament = %s) "
+    "   AND " + not_project("C.IdUnitate") + " "
     " ORDER BY C.Clsf"
 )
 
@@ -1196,7 +1198,7 @@ _SQL_CLSF_MANUAL = (
     "SELECT C.IDClsf, C.Clsf, C.Denumire, C.SS, C.Titlu, C.IdUnitate, "
     "       (SELECT COALESCE(SUM(sa.ValCur), 0) FROM FX_DDF_REV_SA sa          WHERE sa.CodAngajament = %s AND sa.IdClsf = C.IDClsf)            AS ValPrec,        (SELECT COALESCE(SUM(r.Valoare), 0) FROM FX_Receptii r          WHERE r.CodAngajament = %s AND r.IdClsf = C.IDClsf)              AS ValRec,        (SELECT sa.CodIndicator FROM FX_DDF_REV_SA sa          WHERE sa.CodAngajament = %s AND sa.IdClsf = C.IDClsf LIMIT 1)    AS CodIndicator,        (SELECT COALESCE(MAX(B.CreditBugetar), 0) FROM FX_Indicatori_Buget B WHERE B.IdClsf = C.IDClsf)              AS Buget,        CONCAT(C.SS, C.ClsfSal) AS CodSSI, 1 AS SortOrd "
     "  FROM Clasificatii C "
-    " WHERE (%s IS NULL OR C.Titlu = %s) "
+    " WHERE (%s IS NULL OR C.Titlu = %s) AND " + not_project("C.IdUnitate") + " "
     " ORDER BY C.Clsf"
 )
 

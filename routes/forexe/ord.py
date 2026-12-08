@@ -73,6 +73,7 @@ from routes.auth.guard import require_session
 from utils.database import get_kbot_connection
 
 from . import forexe_bp
+from .ddf_flux_core import filtreaza_ord
 from .print_count_column import ord_print_sql
 
 logger = logging.getLogger(__name__)
@@ -311,6 +312,9 @@ def get_ord():
                 "doc_just": doc_just,
                 "obiect_ddf": obiect_ddf,
             })
+
+        # DIR1-05: a director gets only the ordonantari that have reached their signature.
+        ordonantari, linii = filtreaza_ord(ordonantari, linii)
 
         logger.info("[forexe.ord] %s: cod=%s -> ordonantari=%s linii=%s (cale_pdf=%s)",
                     db_name, cod, len(ordonantari), len(linii), are_cale)

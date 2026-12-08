@@ -16,7 +16,8 @@ CONTRACT
 POST /api/forexe/extrase/import
     { "extrase": [ { "PdfFisier": "...", "DataFisier": "dd.MM.yyyy HH:mm:ss",
                      "XmlContent": "<?xml ...", "CaleLocala": "C:\\..." }, ... ] }
-    -> 200 { "primite", "importate", "sarite", "randuri", "avertismente": [...] }
+    -> 200 { "primite", "importate", "sarite", "randuri", "avertismente": [...],
+             "noi": [ { "pozitie": 0, "idexf": 12 }, ... ] }   -- written now (EXT0-01)
 
 GET /api/forexe/extrase/ultima
     -> 200 { "data_extras": "YYYY-MM-DD" | null }
@@ -362,7 +363,7 @@ class _Nomenclatoare:
 
     def _incarca_unitati(self):
         """SursaSector -> IdUnitate. Portul lui gUnitati.IdUnitatePentru(Sursa)."""
-        self._cursor.execute("SELECT SursaSector, IdUnitate FROM Unitati")
+        self._cursor.execute("SELECT SursaSector, IdUnitate FROM Unitati WHERE Proiect = 0")
         return {str(ss): int(idu) for (ss, idu) in self._cursor.fetchall()}
 
     @property
@@ -620,7 +621,11 @@ def import_extrase():
             f"importate={rezultat['importate']} sarite={rezultat['sarite']} "
             f"randuri={rezultat['randuri']}"
         )
-        rezultat.pop("rezultate")
+        # EXT0-01: which of the sent statements were written now, by position in the request,
+        # so the client uploads their PDFs (and only theirs).
+        rezultat["noi"] = [{"pozitie": i, "idexf": r["idexf"]}
+                           for i, r in enumerate(rezultat.pop("rezultate"))
+                           if r["stare"] == "importat"]
         return _json_utf8(rezultat, 200)
 
     except Exception as e:

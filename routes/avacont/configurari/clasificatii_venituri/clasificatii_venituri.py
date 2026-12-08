@@ -92,7 +92,7 @@ _SQL_INSERT = (
     "INSERT INTO Clasificatii_Venituri (IdClsfV, SS, Capitol, SubCapitol, Paragraf, Denumire) VALUES (%s, %s, %s, %s, %s, %s)"
 )
 _SQL_ONE = "SELECT IdClsfV FROM Clasificatii_Venituri WHERE IdClsfV = %s"
-_SQL_UNIT = "SELECT IdUnitate FROM Unitati WHERE SursaSector = %s AND An = %s AND COALESCE(Ascuns, 0) = 0"
+_SQL_UNIT = "SELECT IdUnitate FROM Unitati WHERE SursaSector = %s AND An = %s AND COALESCE(Ascuns, 0) = 0 AND Proiect = 0"
 
 _SQL_BUDGETS = (
     "SELECT IdBuget, DataInceput, Trim1, Trim2, Trim3, Trim4 FROM Clasificatii_Venituri_Buget "

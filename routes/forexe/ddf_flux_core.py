@@ -250,14 +250,57 @@ def refuza_restrans(path: str, method: str):
     return _interzis()
 
 
+# ---------------------------------------------------------------------------------------
+# DIR1-05: the director sees a DDF / ORD only from the moment it waits for the «Ordonator»
+# signature (and afterwards, once signed). Nothing that has not reached the director yet.
+# ---------------------------------------------------------------------------------------
+STARE_PDF_FINAL = 3   # FX_DDF_REV.StareTrimitere (ddf_stare.STAGE_FINAL_PDF)
+
+
+def _semnate(semnatura) -> set:
+    return {r.strip() for r in (semnatura or "").split(",") if r.strip()}
+
+
+def ddf_a_ajuns_la_director(revizie: dict) -> bool:
+    """Signed by the ordonator already, addressed to the director by the flow, or (revisions outside the
+    flow) A and B signed, PDF on the server and past the send -- the rule of ddf_director.py."""
+    semnate = _semnate(revizie.get("semnatura"))
+    if "Ordonator" in semnate or revizie.get("de_semnat") == ROL_DIRECTOR:
+        return True
+    trimisa = (revizie.get("stare_trimitere") == STARE_PDF_FINAL
+               or bool(revizie.get("incarcat")) or bool(revizie.get("preluat")))
+    return {"A", "B"} <= semnate and bool(revizie.get("pdf_sha256")) and trimisa
+
+
+def ord_a_ajuns_la_director(ordonantare: dict) -> bool:
+    """Signed by the ordonator already, or both mandatory signatures before theirs (AB and CD) on a
+    PDF stored on the server."""
+    semnate = _semnate(ordonantare.get("semnatura"))
+    if "Ordonator" in semnate:
+        return True
+    return {"AB", "CD"} <= semnate and bool(ordonantare.get("pdf_sha256"))
+
+
+def filtreaza_ord(ordonantari: list, linii: list):
+    """The ORD read of a director keeps only what has reached them; everybody else gets it whole."""
+    if rol_sesiune() != ROL_DIRECTOR:
+        return ordonantari, linii
+    ramase = {o["idordp"] for o in ordonantari if ord_a_ajuns_la_director(o)}
+    return ([o for o in ordonantari if o["idordp"] in ramase],
+            [x for x in linii if x.get("idordp") in ramase])
+
+
 def filtreaza_ddf(revizii: list, linii: list, sectiuneb: list, atasamente: list):
-    """For a restricted role the DDF read keeps only the addressed revisions (and their rows); everybody else gets it whole.
-    A revision is addressed when its `de_semnat` is one of the role's. Returns the four lists."""
+    """For a restricted role the DDF read keeps only the addressed revisions (and their rows), for a director only
+    the revisions that have reached them (DIR1-05); everybody else gets it whole. Returns the four lists."""
     rol = rol_sesiune()
-    if rol not in ROLURI_RESTRANSE:
+    if rol == ROL_DIRECTOR:
+        ramase = {r["idrev"] for r in revizii if ddf_a_ajuns_la_director(r)}
+    elif rol in ROLURI_RESTRANSE:
+        vizibile = roluri_vizibile(rol)
+        ramase = {r["idrev"] for r in revizii if r.get("de_semnat") in vizibile}
+    else:
         return revizii, linii, sectiuneb, atasamente
-    vizibile = roluri_vizibile(rol)
-    ramase = {r["idrev"] for r in revizii if r.get("de_semnat") in vizibile}
     return ([r for r in revizii if r["idrev"] in ramase],
             [x for x in linii if x.get("idrev") in ramase],
             [x for x in sectiuneb if x.get("idrev") in ramase],

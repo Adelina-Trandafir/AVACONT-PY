@@ -89,7 +89,7 @@ def _sablon(cursor, id_subunitate, ids_salvate):
 def _clasificatii(cursor, antet, sursa_sector, capitol):
     """{ClsfE: [rows]}: the classifications of the subunit's chapter, the form, the sector+source and the year."""
     cursor.execute("SELECT IDClsf, Clsf, ClsfF, ClsfE FROM Clasificatii WHERE Capitol = %s AND SS = %s AND ClsfF = %s AND IdUnitate IN ("
-                   + NoteC.SQL_UNITATI_SURSEI + ") ORDER BY IDClsf", (capitol, sursa_sector, antet.clsff, sursa_sector, antet.an))
+                   + NoteC.SQL_UNITATI_SURSEI + " AND Proiect = 0) ORDER BY IDClsf", (capitol, sursa_sector, antet.clsff, sursa_sector, antet.an))
     rezultat = {}
     for r in cursor.fetchall():
         rezultat.setdefault(r["ClsfE"], []).append(r)
@@ -229,6 +229,6 @@ def incarca(cursor, antet):
 def forme(cursor, sub, an):
     """The forms the subunit can have a pay roll on: the functional classifications of its chapter in the year."""
     cursor.execute("SELECT DISTINCT c.ClsfF, f.Denumire FROM Clasificatii c LEFT JOIN AVACONT_COMUN.DefaClsfF f ON f.ClsfF = c.ClsfF "
-                   "WHERE c.Capitol = %s AND c.SS = %s AND c.IdUnitate IN (" + NoteC.SQL_UNITATI_SURSEI + ") ORDER BY c.ClsfF",
+                   "WHERE c.Capitol = %s AND c.SS = %s AND c.IdUnitate IN (" + NoteC.SQL_UNITATI_SURSEI + " AND Proiect = 0) ORDER BY c.ClsfF",
                    (sub["Capitol"], sub["SursaSector"], sub["SursaSector"], an))
     return [{"clsff": r["ClsfF"], "denumire": (r["Denumire"] or "").strip()} for r in cursor.fetchall()]

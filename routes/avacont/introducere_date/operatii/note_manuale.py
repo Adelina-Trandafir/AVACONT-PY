@@ -13,6 +13,7 @@ from flask import g, request
 
 from routes.auth.guard import require_session
 from utils.database import get_kbot_connection
+from utils.unitati_proiect import not_project
 
 from ... import avacont_bp
 from ...common import json_utf8
@@ -48,7 +49,7 @@ def _context(cursor, sid, an, id_oper):
     note = cursor.fetchall()
     cursor.execute("SELECT IdJurnal AS Id, Cod, Denumire FROM TZ_Jurnale ORDER BY Cod")
     jurnale = cursor.fetchall()
-    cursor.execute("SELECT IDClsf AS Id, Clsf AS Cod, Denumire, ClsfF, ClsfE, Articol FROM Clasificatii WHERE SS = %s OR IDClsf = %s", (ss, operatie.get("IdClsf")))
+    cursor.execute("SELECT IDClsf AS Id, Clsf AS Cod, Denumire, ClsfF, ClsfE, Articol FROM Clasificatii WHERE (SS = %s AND " + not_project("Clasificatii.IdUnitate") + ") OR IDClsf = %s", (ss, operatie.get("IdClsf")))
     clasificatii = cursor.fetchall()
     linii = detalii["Debit"] + detalii["Credit"] if detalii else []
     conturi_istorice = sorted({r["IdCont"] for r in linii})

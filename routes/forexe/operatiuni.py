@@ -72,7 +72,7 @@ _SQL_EXISTA = (
     "SELECT 1 FROM FX_Operatiuni WHERE ReferintaTrezor = %s AND NrDoc = %s LIMIT 1"
 )
 _SQL_PROGRAM = f"SELECT 1 FROM {COMMON_DB}.DefaProgram WHERE Program = %s LIMIT 1"
-_SQL_UNITATE = "SELECT IdUnitate FROM Unitati WHERE SursaSector = %s"
+_SQL_UNITATE = "SELECT IdUnitate FROM Unitati WHERE SursaSector = %s AND Proiect = 0"
 _SQL_CLSF = "SELECT IDClsf FROM Clasificatii WHERE IdUnitate = %s AND ClsfSal = %s"
 _SQL_INSERT = (
     "INSERT INTO FX_Operatiuni "

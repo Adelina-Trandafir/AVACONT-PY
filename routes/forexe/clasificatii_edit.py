@@ -79,6 +79,7 @@ from routes.inregistrare import randuri
 from utils import clsf_pair
 from utils.database import COMMON_DB, get_kbot_connection
 from utils.subunitati_copil import child_sources
+from utils.unitati_proiect import not_project
 
 from . import forexe_bp
 from .budget_on_day import as_day, budget_on_day
@@ -93,7 +94,7 @@ _SQL_ITEMS = (
     "       EXISTS (SELECT 1 FROM FX_Indicatori_Buget F WHERE F.IdClsf = C.IDClsf) AS InForexe "
     "  FROM Clasificatii C "
     "  LEFT JOIN Unitati U ON U.IdUnitate = C.IdUnitate "
-    " WHERE COALESCE(U.Ascuns, 0) = 0 "
+    " WHERE COALESCE(U.Ascuns, 0) = 0 AND COALESCE(U.Proiect, 0) = 0 "
     " ORDER BY C.Capitol, C.Subcapitol, C.Articol, C.Alineat"
 )
 _SQL_NAMES_F = (
@@ -145,7 +146,7 @@ _SQL_CORRECTION_INSERT = (
 )
 _SQL_CORRECTION_DELETE = "DELETE FROM Clasificatii_Rectificari WHERE ID = %s AND IdClsf = %s"
 
-_SQL_UNITS = "SELECT IdUnitate, SursaSector, An FROM Unitati WHERE COALESCE(Ascuns, 0) = 0"
+_SQL_UNITS = "SELECT IdUnitate, SursaSector, An FROM Unitati WHERE COALESCE(Ascuns, 0) = 0 AND Proiect = 0"
 _SQL_EXISTS = (
     "SELECT 1 FROM Clasificatii "
     " WHERE IdUnitate = %s AND Capitol = %s AND Subcapitol = %s AND Articol = %s AND Alineat = %s "
@@ -667,7 +668,8 @@ def get_clasificatii_nomenclator():
         ss = [{"code": code, "name": ss_names.get(code) or code} for code in sorted(units)]
         # The functional chapter (65, ...) each source already works in: the window shows only what hangs under it.
         cursor.execute("SELECT DISTINCT SS, LEFT(Capitol, 2) AS Cap FROM Clasificatii "
-                       " WHERE Capitol IS NOT NULL AND Capitol <> '' ORDER BY SS, Cap")
+                       " WHERE Capitol IS NOT NULL AND Capitol <> '' AND " + not_project("Clasificatii.IdUnitate") +
+                       " ORDER BY SS, Cap")
         capitole = [{"ss": _text(r["SS"]), "capitol": _text(r["Cap"])} for r in cursor.fetchall()
                     if _text(r["SS"]) and _text(r["Cap"])]
         f_codes = registration_lists.read_clasificatii(conn, "F")
@@ -696,10 +698,10 @@ def get_clasificatii_nomenclator():
 _SQL_LINK_INDICATORS = (
     "UPDATE FX_Indicatori I "
     "   SET I.IdClsf = (SELECT C.IDClsf FROM Clasificatii C "
-    "                    WHERE C.IdUnitate = I.IdUnitate AND C.ClsfSal = I.IndicatorFX) "
+    "                    WHERE C.IdUnitate = I.IdUnitate AND C.ClsfSal = I.IndicatorFX AND " + not_project("C.IdUnitate") + ") "
     " WHERE (I.IdClsf IS NULL OR I.IdClsf = 0) "
     "   AND (SELECT COUNT(*) FROM Clasificatii C "
-    "         WHERE C.IdUnitate = I.IdUnitate AND C.ClsfSal = I.IndicatorFX) = 1"
+    "         WHERE C.IdUnitate = I.IdUnitate AND C.ClsfSal = I.IndicatorFX AND " + not_project("C.IdUnitate") + ") = 1"
 )
 
 
@@ -799,7 +801,7 @@ _SQL_CHECK_CLASSIFICATIONS = (
     "SELECT C.IDClsf, C.IdUnitate, C.Clsf, C.Denumire, C.SS "
     "  FROM Clasificatii C "
     "  LEFT JOIN Unitati U ON U.IdUnitate = C.IdUnitate "
-    " WHERE COALESCE(U.Ascuns, 0) = 0 "
+    " WHERE COALESCE(U.Ascuns, 0) = 0 AND COALESCE(U.Proiect, 0) = 0 "
     " ORDER BY C.Capitol, C.Subcapitol, C.Articol, C.Alineat"
 )
 _SQL_CHECK_FX_ANGAJAMENT = (

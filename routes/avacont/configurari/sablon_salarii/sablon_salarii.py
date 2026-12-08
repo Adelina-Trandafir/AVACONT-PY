@@ -41,6 +41,7 @@ from flask import g, request
 
 from routes.auth.guard import require_session
 from utils.database import get_kbot_connection
+from utils.unitati_proiect import not_project
 
 from ... import avacont_bp
 from ...common import json_utf8, rollback
@@ -92,7 +93,7 @@ def get_sabloane_salarii():
                      for r in cursor.fetchall()]
         cursor.execute("SELECT Clasa, Denumire FROM AVACONT_COMUN.DefaClase ORDER BY Clasa")
         clase = [{"clasa": int(r[0]), "denumire": r[1] or ""} for r in cursor.fetchall()]
-        cursor.execute("SELECT DISTINCT SS, Articol, Alineat FROM Clasificatii ORDER BY SS, Articol, Alineat")
+        cursor.execute("SELECT DISTINCT SS, Articol, Alineat FROM Clasificatii WHERE " + not_project("Clasificatii.IdUnitate") + " ORDER BY SS, Articol, Alineat")
         clasificatii = [{"ss": r[0], "articol": r[1], "alineat": r[2]} for r in cursor.fetchall()]
         cursor.execute("SELECT ClsfE, Denumire FROM AVACONT_COMUN.DefaClsfE ORDER BY ClsfE")
         nume_clsfe = [{"cod": r[0], "denumire": (r[1] or "").strip()} for r in cursor.fetchall()]

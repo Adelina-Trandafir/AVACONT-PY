@@ -64,7 +64,9 @@ forexe_bp = Blueprint("forexe", __name__)
 #                   (extrasele de cont SNM, felia 0057)
 # extrase_lista.py -> GET /api/forexe/extrase/lista[?cod=] (vederea Extrase si fereastra
 #                   Extrase de cont, felia 0080)
-# marcaj.py     -> POST /api/forexe/marcaj/rezerva (id-urile pe care pagina FOREXE le
+# extrase_pdf.py -> GET/PUT /api/forexe/extrase/pdf/<idexf> (the original PDF of a statement,
+#                   slice EXT0-01, sql/EXT0_01_fx_extrase_pdf.sql)
+# marcaj.py    -> POST /api/forexe/marcaj/rezerva (id-urile pe care pagina FOREXE le
 #                   scrie in Motiv / Descriere inainte de salvare, felia 0076)
 # angajament_dump.py -> GET /api/forexe/angajament/dump?db_name=&cod= (dump de
 #                   diagnostic al unui angajament: toate tabelele FX_, fara extrase)
@@ -114,6 +116,8 @@ from . import asociere  # noqa: E402,F401
 from . import extrase  # noqa: E402,F401
 # extrase_lista.py = reading the statements for the Extrase view / window (slice 0080).
 from . import extrase_lista  # noqa: E402,F401
+# extrase_pdf.py = the original statement PDF (slice EXT0-01). After pdf.py: it uses its code.
+from . import extrase_pdf  # noqa: E402,F401
 # angajament_dump.py = unealta de diagnostic (un angajament, toate tabelele lui, ca text).
 from . import angajament_dump  # noqa: E402,F401
 # marcaj.py = the ids the FOREXE page appends to what the operator types (slice 0076).

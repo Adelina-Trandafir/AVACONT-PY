@@ -8,6 +8,7 @@ from decimal import Decimal
 from routes.efactura import facturi as F
 from routes.efactura import primite_ke
 from routes.efactura.tokens import EfEroare
+from utils.unitati_proiect import not_project
 
 from . import NoteC
 
@@ -116,7 +117,7 @@ def _sabloane(cursor, id_subunitate=None):
 
 def _clasificatii(cursor, index):
     """The classifications a template fits: [{IdClsf, Clsf, Denumire, Forma, Cheie, SS}] in code order."""
-    cursor.execute("SELECT IDClsf, Clsf, ClsfX, ClsfF, ClsfE, Subcapitol, Denumire, SS, Titlu, IdUnitate FROM Clasificatii ORDER BY Clsf")
+    cursor.execute("SELECT IDClsf, Clsf, ClsfX, ClsfF, ClsfE, Subcapitol, Denumire, SS, Titlu, IdUnitate FROM Clasificatii WHERE " + not_project("Clasificatii.IdUnitate") + " ORDER BY Clsf")
     return [{"IdClsf": r["IDClsf"], "Clsf": r["Clsf"], "Denumire": r["Denumire"] or "", "Forma": r["Subcapitol"], "Cheie": r["ClsfX"], "SS": r["SS"],
              "Titlu": r["Titlu"], "ClsfF": r["ClsfF"], "ClsfE": r["ClsfE"], "IdUnitate": r["IdUnitate"]} for r in cursor.fetchall() if (r["ClsfX"], r["SS"]) in index]
 

@@ -90,6 +90,7 @@ from routes.inregistrare import anaf
 from utils import furnizori, partner_beneficiari, persoane
 from utils import partner_accounts as accounts
 from utils.database import get_kbot_connection, get_kbot_comun_connection
+from utils.unitati_proiect import not_project
 
 from . import forexe_bp, partner_links
 
@@ -133,7 +134,8 @@ _SQL_FISCAL_CODES = (
     " WHERE TRIM(COALESCE(CodFiscal, '')) <> '' AND TRIM(COALESCE(Tip, '')) <> '2' ORDER BY IdPartener"
 )
 _SQL_CLSF = (
-    "SELECT IDClsf, Clsf, Denumire, SS, IdUnitate FROM Clasificatii ORDER BY Clsf, SS"
+    "SELECT IDClsf, Clsf, Denumire, SS, IdUnitate FROM Clasificatii WHERE " + not_project("Clasificatii.IdUnitate") +
+    " ORDER BY Clsf, SS"
 )
 _SQL_UNITS = "SELECT IdUnitate, SursaSector FROM Unitati ORDER BY IdUnitate"
 _ER_NO_TABLE = 1146

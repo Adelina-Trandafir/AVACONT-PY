@@ -55,6 +55,7 @@ from flask import g, request
 
 from routes.auth.guard import require_session
 from utils.database import get_kbot_connection
+from utils.unitati_proiect import not_project
 
 from ... import avacont_bp
 from ...common import json_utf8, rollback
@@ -104,7 +105,7 @@ def get_sabloane_operatii():
         cursor.execute("SELECT Simbol, DENUMIRE FROM AVACONT_COMUN.DefaCont ORDER BY Simbol")
         conturi = [{"simbol": int(r[0]), "denumire": r[1] or ""} for r in cursor.fetchall()]
         # Every concrete classification (one row of Clasificatii): what the classification combo of a line of type A offers, and what IdClsf points at.
-        cursor.execute("SELECT IDClsf, Clsf, ClsfF, ClsfE, SS, Capitol, Articol, Alineat, Denumire FROM Clasificatii ORDER BY SS, Clsf")
+        cursor.execute("SELECT IDClsf, Clsf, ClsfF, ClsfE, SS, Capitol, Articol, Alineat, Denumire FROM Clasificatii WHERE " + not_project("Clasificatii.IdUnitate") + " ORDER BY SS, Clsf")
         clsf_linii = [{"idclsf": int(r[0]), "clsf": r[1], "clsff": r[2] or "", "clsfe": r[3] or "", "ss": r[4], "capitol": r[5], "articol": r[6],
                        "alineat": r[7], "denumire": r[8] or ""} for r in cursor.fetchall()]
         # The chart of accounts of the unit (every subunit), one row per account symbol and sector+source: the combos of the lines offer these, with the
@@ -116,7 +117,7 @@ def get_sabloane_operatii():
         cursor.execute("SELECT IdPartener, CodPartener, DenumirePartener FROM Parteneri ORDER BY CodPartener")
         parteneri = [{"idpartener": int(r[0]), "cod": r[1], "denumire": r[2] or ""} for r in cursor.fetchall()]
         # The classifications the tree of type M hangs the templates on: one row per key (ClsfX, subchapter written XX.XX) and sector+source, with its forms.
-        cursor.execute("SELECT ClsfX, SS, Subcapitol FROM Clasificatii ORDER BY ClsfX, SS, Subcapitol")
+        cursor.execute("SELECT ClsfX, SS, Subcapitol FROM Clasificatii WHERE " + not_project("Clasificatii.IdUnitate") + " ORDER BY ClsfX, SS, Subcapitol")
         clasificatii = {}
         for r in cursor.fetchall():
             intrare = clasificatii.setdefault((r[0], r[1]), {"cheie": r[0], "ss": r[1], "forme": []})
@@ -335,7 +336,7 @@ def _scrie_linii(cursor, s):
         if s["tip"] == "M" and s["cheie"] and l["forma"]:
             # Type M: the classification of the line is the key of the template with the form of the line, in the sector+source of the subunit.
             cursor.execute("SELECT IDClsf FROM Clasificatii WHERE ClsfX = %s AND Subcapitol = %s "
-                           "AND SS = (SELECT SursaSector FROM TZ_Subunitati WHERE IdSubunitate = %s) ORDER BY IDClsf LIMIT 1",
+                           "AND SS = (SELECT SursaSector FROM TZ_Subunitati WHERE IdSubunitate = %s) AND " + not_project("Clasificatii.IdUnitate") + " ORDER BY IDClsf LIMIT 1",
                            (s["cheie"], l["forma"], s["idsubunitate"]))
             gasit = cursor.fetchone()
             l["idclsf"] = int(gasit[0]) if gasit else None

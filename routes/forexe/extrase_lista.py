@@ -29,6 +29,10 @@ statement's `DataExtras`. Its «Data» column shows `DataExtras`.
 
 Dates travel as ISO `YYYY-MM-DD`. `DataDoc` is a DATE since 0080-01.
 
+Slice EXT0-01: every header also carries its statement FILE -- `nume_fisier`, `cale_fisier`
+(where the downloading computer saved it) and `pdf_sha`, the checksum of the copy stored in
+FX_Extrase_PDF (null when there is none, or when the table is not on this database yet).
+
 Scope: the session's database, never the request's -- same as every forexe reader.
 """
 import json
@@ -40,6 +44,7 @@ from routes.auth.guard import require_session
 from utils.database import get_kbot_connection
 
 from . import forexe_bp
+from .extrase_pdf import has_pdf_table
 
 logger = logging.getLogger(__name__)
 
@@ -47,7 +52,8 @@ _ANTETE_SQL = (
     "SELECT H.IDEXH, H.IDEXF, F.DataExtras, F.NumarExtras, H.IdClsf, "
     "  (SELECT C.Clsf FROM Clasificatii C WHERE C.IDClsf = H.IdClsf LIMIT 1) AS Clsf, "
     "  (SELECT C.Denumire FROM Clasificatii C WHERE C.IDClsf = H.IdClsf LIMIT 1) AS Denumire, "
-    "  H.CodIBAN, H.Cont, H.SID, H.SIC, H.RPD, H.RPC, H.TSD, H.TSC, H.SFD, H.SFC "
+    "  H.CodIBAN, H.Cont, H.SID, H.SIC, H.RPD, H.RPC, H.TSD, H.TSC, H.SFD, H.SFC, "
+    "  F.NumeFisier, F.CaleFisier, {pdf_sha} AS PdfSha "
     "FROM FX_Extrase_H H "
     "LEFT JOIN FX_Extrase_F F ON F.IDEXF = H.IDEXF "
     "{filtru}"
@@ -57,6 +63,8 @@ _ANTETE_FILTRU_COD = (
     "WHERE EXISTS (SELECT 1 FROM FX_Extrase E "
     "              WHERE E.IDFXH = H.IDEXH AND E.CodContract = %s) "
 )
+
+_PDF_SHA_SQL = "(SELECT P.Sha256 FROM FX_Extrase_PDF P WHERE P.IDEXF = H.IDEXF LIMIT 1)"
 
 _OPERATIUNI_SQL = (
     "SELECT E.IDFXE, E.IDFXH, E.DataBanca, E.DataDoc, E.NrDoc, E.Referinta, "
@@ -97,8 +105,12 @@ def _int(value):
 
 def antet_row(r) -> dict:
     (idexh, idexf, data_extras, numar_extras, id_clsf, clsf, denumire, cod_iban, cont,
-     sid, sic, rpd, rpc, tsd, tsc, sfd, sfc) = r
+     sid, sic, rpd, rpc, tsd, tsc, sfd, sfc, *file_info) = r
+    nume_fisier, cale_fisier, pdf_sha = file_info if file_info else (None, None, None)
     return {
+        "nume_fisier": nume_fisier,
+        "cale_fisier": cale_fisier,
+        "pdf_sha": pdf_sha,
         "idexh": _int(idexh),
         "idexf": _int(idexf),
         "data_extras": _iso(data_extras),
@@ -157,8 +169,9 @@ def get_extrase_lista():
         cursor = conn.cursor()
         params = (cod,) if cod is not None else ()
 
+        pdf_sha = _PDF_SHA_SQL if has_pdf_table(cursor) else "NULL"
         cursor.execute(_ANTETE_SQL.format(
-            filtru=_ANTETE_FILTRU_COD if cod is not None else ""), params)
+            filtru=_ANTETE_FILTRU_COD if cod is not None else "", pdf_sha=pdf_sha), params)
         antete = [antet_row(r) for r in cursor.fetchall()]
 
         cursor.execute(_OPERATIUNI_SQL.format(

@@ -569,7 +569,9 @@ def _incarca(spec, cheie: int, nume_fisier_fn):
                 {"error": "Nu s-a putut compune numele fișierului: lipsesc datele de antet."}, 409)
 
         # 6. Scrierea propriu-zisa, atomica sub cheia unica.
-        if _has_chunk_store(cursor, spec):
+        # EXT0-01: a family with "bucati" False (bank statements) is always stored whole.
+        uses_chunks = spec.get("bucati", True)
+        if uses_chunks and _has_chunk_store(cursor, spec):
             # Slice 0078-05: only the chunks this database does not have yet are written;
             # the row keeps the ordered list and `Continut` goes NULL.
             parts = pdf_chunks.split(octeti)
@@ -590,8 +592,9 @@ def _incarca(spec, cheie: int, nume_fisier_fn):
                 (cheie, nume, len(octeti), sha_server, lista))
             stocare = f"{len(parts)} chunks, {new_count} new ({new_bytes} bytes)"
         else:
-            logger.warning("[forexe.pdf] %s: %s not applied -- whole-file storage",
-                           db_name, CHUNK_TABLE)
+            if uses_chunks:
+                logger.warning("[forexe.pdf] %s: %s not applied -- whole-file storage",
+                               db_name, CHUNK_TABLE)
             cursor.execute(
                 f"INSERT INTO {spec['tabela']} "
                 f"       ({spec['cheie']}, NumeFisier, Dimensiune, Sha256, Continut, DataModif) "

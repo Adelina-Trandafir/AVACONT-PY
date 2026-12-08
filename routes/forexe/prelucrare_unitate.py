@@ -65,6 +65,7 @@ from typing import Dict, List, Optional, Tuple
 
 import mysql.connector
 
+from utils.unitati_proiect import not_project
 logger = logging.getLogger(__name__)
 
 # MariaDB error number for "table does not exist". The remembered-choice table is
@@ -156,7 +157,7 @@ _CANDIDATES_SQL = (
     "COUNT(*) AS Cnt "
     "FROM Clasificatii C "
     "INNER JOIN Unitati U ON U.IdUnitate = C.IdUnitate "
-    "WHERE C.SS = %s AND C.ClsfE = %s "
+    "WHERE C.SS = %s AND C.ClsfE = %s AND U.Proiect = 0 "
     "GROUP BY C.IdUnitate, U.Detalii, U.SursaSector, U.CodProgram "
     "ORDER BY U.Detalii, C.IdUnitate"
 )
@@ -433,9 +434,10 @@ def resolve_units(cursor, indicators: List[dict], supplied, un: str,
 # ---------------------------------------------------------------------------
 # Registering a classification that no unit has (operator, 08.10.2026)
 # ---------------------------------------------------------------------------
-_UNITS_OF_SS_SQL = "SELECT IdUnitate FROM Unitati WHERE SursaSector = %s"
+_UNITS_OF_SS_SQL = "SELECT IdUnitate FROM Unitati WHERE SursaSector = %s AND Proiect = 0"
 _CAPITOL_EXISTING_SQL = (
-    "SELECT Capitol FROM Clasificatii WHERE SS = %s AND LEFT(Capitol, 2) = %s LIMIT 1"
+    "SELECT Capitol FROM Clasificatii WHERE SS = %s AND LEFT(Capitol, 2) = %s "
+    "AND " + not_project("Clasificatii.IdUnitate") + " LIMIT 1"
 )
 _ARTICOL_NAME_SQL = "SELECT Denumire FROM AVACONT_COMUN.DefaArticol WHERE Articol = %s"
 _CLSF_INSERT_SQL = (
