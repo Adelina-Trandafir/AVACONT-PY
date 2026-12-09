@@ -43,6 +43,8 @@ from .configurari.sablon_operatii import sablon_operatii  # noqa: E402,F401
 #   facturi_plati.py -> GET /api/avacont/facturi-plati/context, GET .../deschise, POST .../salveaza, DELETE .../plata/<id>  (the Access form OPuri2017)
 from .introducere_date.operatii import op9  # noqa: E402,F401
 from .introducere_date.operatii import facturi_plati  # noqa: E402,F401
+#   opuri.py        -> GET /api/avacont/opuri/lista, GET /api/avacont/opuri/<idop>  (slice AV02-10, the Access form OPuri: reading)
+from .introducere_date.operatii import opuri  # noqa: E402,F401
 from .introducere_date.operatii import note_manuale  # noqa: E402,F401
 # modificare_date/operatii/  (slice AV02-05, the Access form ModificareNC1280; no DDL)
 #   lista.py    -> GET /api/avacont/modificare-operatii/lista, GET .../info/<idoper>

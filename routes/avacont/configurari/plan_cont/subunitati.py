@@ -47,20 +47,23 @@ from .capitol_familie import conflict_capitol
 logger = logging.getLogger(__name__)
 
 _RE_CAPITOL = re.compile(r"^\d{2}\.\d{2}$")
+_RE_SURSACONT = re.compile(r"^\d{2}[A-Z]$")
 _DENUMIRE_MAX = 100
 
-_SQL_SUBUNITATI = (
-    "SELECT S.IdSubunitate, S.Denumire, S.Capitol, S.SursaSector, S.ZecimaleSalarii, S.Implicita, S.Activ, "
-    "       (SELECT COUNT(*) FROM TZ_PlanCont P WHERE P.SursaSector = S.SursaSector), S.CodProgram "
-)
-_SQL_LISTA = _SQL_SUBUNITATI + " FROM TZ_Subunitati S ORDER BY S.Capitol, S.IdSubunitate"
+def _sql_lista(cursor):
+    """The list query; SursaCont (script ME01_56) comes last, or NULL while the unit database does not have the column yet."""
+    cursor.execute("SHOW COLUMNS FROM TZ_Subunitati LIKE 'SursaCont'")
+    coloana = "S.SursaCont" if cursor.fetchone() else "NULL"
+    return ("SELECT S.IdSubunitate, S.Denumire, S.Capitol, S.SursaSector, S.ZecimaleSalarii, S.Implicita, S.Activ, "
+            "       (SELECT COUNT(*) FROM TZ_PlanCont P WHERE P.SursaSector = S.SursaSector), S.CodProgram, " + coloana +
+            " FROM TZ_Subunitati S ORDER BY S.Capitol, S.IdSubunitate")
 
 
 def _subunitate_json(p_row):
     return {"idsubunitate": int(p_row[0]), "denumire": p_row[1] or "", "capitol": p_row[2] or "",
             "sursasector": p_row[3] or "", "zecimale": int(p_row[4] or 0), "implicita": bool(p_row[5]),
             "activ": bool(p_row[6]), "conturi": int(p_row[7] or 0),
-            "codprogram": (p_row[8] or "").strip() or program_for_source(p_row[3])}
+            "codprogram": (p_row[8] or "").strip() or program_for_source(p_row[3]), "sursacont": (p_row[9] or "").strip()}
 
 
 
@@ -89,6 +92,14 @@ def _valideaza(corp: dict):
             idsub = int(idsub)
         except (TypeError, ValueError):
             return None, "Numărul subunității nu este valid."
+    # The treasury code of the unit (Access UNIT.SursaCont, e.g. 24A: two digits + the letter of the source). Only when the body carries the key (older K-BOT versions
+    # do not send it and must not clear it); empty = cleared. It builds the IBAN of the payer of the orders of payment.
+    sursacont = None
+    sursacont_trimis = "sursacont" in corp
+    if sursacont_trimis:
+        sursacont = text(corp, "sursacont").upper() or None
+        if sursacont is not None and (not _RE_SURSACONT.match(sursacont) or sursacont[-1] != sursasector[-1:]):
+            return None, "Codul de trezorerie are forma 24A: două cifre și litera sursei (%s)." % (sursasector[-1:] or "?")
     an = corp.get("an")                 # the working year of a NEW subunit; K-BOT versions before SLICE-0133-05 send none
     if an is not None:
         try:
@@ -98,7 +109,8 @@ def _valideaza(corp: dict):
         if not 2000 <= an <= 9998:
             return None, "Anul nu este valid."
     return {"idsubunitate": idsub, "denumire": denumire, "capitol": capitol, "sursasector": sursasector,
-            "zecimale": zecimale, "implicita": flag(corp, "implicita"), "activ": flag(corp, "activ", True), "an": an}, None
+            "zecimale": zecimale, "implicita": flag(corp, "implicita"), "activ": flag(corp, "activ", True), "an": an,
+            "sursacont": sursacont, "sursacont_trimis": sursacont_trimis}, None
 
 
 def _numar_de_unitate(cursor, sursasector):
@@ -124,7 +136,7 @@ def get_subunitati():
     try:
         conn = get_kbot_connection(db_name)
         cursor = conn.cursor()
-        cursor.execute(_SQL_LISTA)
+        cursor.execute(_sql_lista(cursor))
         lista = [_subunitate_json(r) for r in cursor.fetchall()]
         logger.info("[avacont.subunitati] %s: %s subunitati", db_name, len(lista))
         return json_utf8({"subunitati": lista}, 200)
@@ -204,6 +216,13 @@ def post_subunitate():
                 (v["denumire"], v["capitol"], v["sursasector"], program_for_source(v["sursasector"]), v["sursasector"],
                  v["zecimale"], 1 if implicita else 0, 1 if v["activ"] else 0, idsub))
 
+        if v["sursacont_trimis"]:
+            cursor.execute("SHOW COLUMNS FROM TZ_Subunitati LIKE 'SursaCont'")
+            if not cursor.fetchone():
+                conn.rollback()
+                return json_utf8({"error": "Baza unității nu are încă coloana pentru codul de trezorerie (scriptul ME01_56). "
+                                           "Cereți actualizarea schemei bazei."}, 409)
+            cursor.execute("UPDATE TZ_Subunitati SET SursaCont = %s WHERE IdSubunitate = %s", (v["sursacont"], idsub))
         if implicita:
             cursor.execute("UPDATE TZ_Subunitati SET Implicita = 0 WHERE IdSubunitate <> %s AND Implicita = 1", (idsub,))
         conn.commit()

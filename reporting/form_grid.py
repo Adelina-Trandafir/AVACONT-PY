@@ -21,6 +21,8 @@ def pdf(block, available, paragraph, table_type):
         align = {'l': TA_LEFT, 'r': TA_RIGHT}.get(cell.get('align'), TA_CENTER)
         data[row][column] = paragraph(cell['text'], align, cell.get('size', 8), cell.get('bold', False),
                                       href=cell.get('href'))
+        if cell.get('subtext'):
+            data[row][column] = [data[row][column], paragraph(cell['subtext'], align, cell['subtext_size'])]
         last = (column + cell.get('colspan', 1) - 1, row + cell.get('rowspan', 1) - 1)
         if last != (column, row):
             commands.append(('SPAN', (column, row), last))
@@ -51,6 +53,14 @@ def xlsx(sheet, block, first_row, write, widths, *, p_observe_widths=True):
                      numeric=cell.get('numeric', False))
         if item.data_type == 'n' and ',' in cell['text']:
             item.number_format = '#,##0.' + '0' * len(cell['text'].rsplit(',', 1)[1])
+        if cell.get('subtext'):
+            from openpyxl.cell.rich_text import CellRichText, TextBlock
+            from openpyxl.cell.text import InlineFont
+
+            title_font = InlineFont(rFont=item.font.name, sz=item.font.sz, b=item.font.bold)
+            subtext_font = InlineFont(rFont=item.font.name, sz=cell['subtext_size'], b=False)
+            item.value = CellRichText(TextBlock(title_font, cell['text']),
+                                      TextBlock(subtext_font, '\n' + cell['subtext']))
         align = {'l': 'left', 'r': 'right'}.get(cell.get('align'), 'center')
         item.alignment = Alignment(horizontal=align, vertical='center', wrap_text=True)
         sides = cell.get('edges', 'lrtb')
@@ -69,10 +79,15 @@ def fit_rows(sheet, block, first_row):
     for cell in block['cells']:
         column = cell['column'] + 1
         last_column = column + cell.get('colspan', 1) - 1
-        characters = max(1, sum(sheet.column_dimensions[get_column_letter(i)].width
-                                for i in range(column, last_column + 1)) * 10 / cell.get('size', 8) - 2)
-        lines = sum(max(1, ceil(len(line) / characters)) for line in str(cell['text']).split('\n'))
-        required = lines * cell.get('size', 8) * 1.4 + 5
+        width = sum(sheet.column_dimensions[get_column_letter(i)].width for i in range(column, last_column + 1))
+        parts = [(cell['text'], cell.get('size', 8))]
+        if cell.get('subtext'):
+            parts.append((cell['subtext'], cell['subtext_size']))
+        required = 5
+        for text, size in parts:
+            characters = max(1, width * 10 / size - 2)
+            lines = sum(max(1, ceil(len(line) / characters)) for line in str(text).split('\n'))
+            required += lines * size * 1.4
         end = cell['row'] + cell.get('rowspan', 1)
         if required > sum(heights[cell['row']:end]):
             heights[end - 1] += required - sum(heights[cell['row']:end])

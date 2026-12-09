@@ -24,6 +24,7 @@ from decimal import Decimal, InvalidOperation
 
 from . import bon_number, consumption_numbering, consumption_period, consumption_timeline, document_order, numeric, protocol, receipt_choices
 from .nomenclatoare import NomError
+from .report_balance import alphabetical
 
 FAMILIES = ('nir', 'storno', 'bc', 'br')
 _MAX_LINES = 500
@@ -215,9 +216,11 @@ def get_document(cursor, repo, ctx, family, doc_id):
         raise NomError('NOT_FOUND', 'Documentul nu mai există.', 404)
     h = rows[0]
     table = 'VC_IesiriRetur' if family == 'br' else 'VC_Iesiri'
-    extra = '' if family == 'br' else ', x.ValoareCUTVA'
+    extra = ', x.ValoareCUTVA, m.Masina AS Cont' if family == 'bc' else ''
+    account_join = (' LEFT JOIN VC_Masini m ON m.SubunitId=pr.SubunitId AND m.GestiuneId=pr.GestiuneId '
+                    'AND m.IdMasina=pr.IdMasina') if family == 'bc' else ''
     lines = _all(cursor, 'SELECT x.ID, x.IdProdus, pr.DenumireP, pr.UM, x.Cant, x.PUTVA%s FROM %s x ' % (extra, table) + _name_join('x') +
-                 ' WHERE x.SubunitId=%s AND x.GestiuneId=%s AND x.ExercitiuId=%s AND x.IdBonConsum=%s ORDER BY x.ID', (s, g, e, doc_id))
+                 account_join + ' WHERE x.SubunitId=%s AND x.GestiuneId=%s AND x.ExercitiuId=%s AND x.IdBonConsum=%s ORDER BY x.ID', (s, g, e, doc_id))
     out_lines = []
     for r in lines:
         if family == 'br':
@@ -231,9 +234,17 @@ def get_document(cursor, repo, ctx, family, doc_id):
     source = _one(cursor, 'SELECT NumarBC FROM VC_Iesiri_H WHERE SubunitId=%s AND GestiuneId=%s AND ExercitiuId=%s AND IdBonConsum=%s',
                   (s, g, e, h['IdRetur'])) if family == 'br' and h['IdRetur'] is not None else None
     source_missing = family == 'br' and h['IdRetur'] is None
+    account_header = {}
+    if family == 'bc':
+        labels = {(r['Cont'] or '').strip() for r in lines} - {''}
+        if not labels and h['IdMasina'] is not None:
+            category = repo.select('VC_Masini', {'IdMasina': h['IdMasina']}, columns=('Masina',))
+            if category and (label := (category[0]['Masina'] or '').strip()):
+                labels.add(label)
+        account_header['accounts'] = sorted(labels, key=lambda p_label: (alphabetical(p_label), p_label))
     return {'family': family, 'id': doc_id, 'version': h['Version'], 'annulled': bool(h['Anulat']), 'reason': h['MotivAnulare'], 'annulled_by': h['AnulatDe'],
             'number': bon_number.display(family, h['NumarBC']), 'linked': bool(linked['n']), 'source_missing': source_missing,
-            'header': {'IDC': h['IDC'], 'receiver': client['Denumire'] if client else None, 'IdMasina': h['IdMasina'], 'Data': _iso(h['DataBC']),
+            'header': {**account_header, 'IDC': h['IDC'], 'receiver': client['Denumire'] if client else None, 'IdMasina': h['IdMasina'], 'Data': _iso(h['DataBC']),
                        'Expl': h['Expl'], 'Valoare': _money(h['ValoareBC'], scale), 'source': h['IdRetur'],
                        'source_label': 'Fără bon sursă' if source_missing else bon_number.display('bc', source['NumarBC']) if source else None},
             'lines': out_lines}

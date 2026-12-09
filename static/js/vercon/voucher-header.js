@@ -4,7 +4,7 @@ const FAMILIES = { bp: ['BP', 'BON DE PREDARE'], bt: ['BT', 'BON DE TRANSFER'],
 const TYPES = { MF: 'MIJLOACE FIXE ÎN FOLOSINȚĂ', OI: 'OBIECTE DE INVENTAR ÎN FOLOSINȚĂ',
   MATERIALE: 'MATERIALE', ALIMENTE: 'ALIMENTE' };
 
-export function voucherHeader(selection, family, header, fields, title) {
+export function voucherHeader(selection, family, header, fields, title, p_accounts) {
   if (!FAMILIES[family] || !header) return null;
   const value = (...labels) => fields.find(item => labels.includes(item.label))?.value || '';
   const [prefix, caption] = FAMILIES[family];
@@ -13,23 +13,31 @@ export function voucherHeader(selection, family, header, fields, title) {
     : family === 'br' ? header.receiver || value('Primitor / gestionar') : 'Magazie';
   const receiver = family === 'bs' ? '' : family === 'br' ? 'Magazie'
     : value('Primitor', 'Primitor / gestionar') || header.labels?.[family === 'bp' ? 'IDC_BP' : 'IDC_BT'] || header.receiver || '';
+  const subtext = family === 'bc' ? p_accounts?.join('\n') || value('Cont') : '';
   return { type: selection.type, caption, number: `${prefix} ${header.Numar ?? ''}`.trim(), day, month, year, giver, receiver,
-    order: header.order || '', draft: title.includes('Ciornă nesalvată') ? 'Ciornă nesalvată' : '' };
+    subtext, order: header.order || '', draft: title.includes('Ciornă nesalvată') ? 'Ciornă nesalvată' : '' };
 }
 
 export function drawVoucherHeader(context, top, left, width, header, wrap) {
   const weights = [125, 74, 73, 74, 177, 174, 117, 262], sum = weights.reduce((a, b) => a + b, 0);
   const widths = weights.map(value => width * value / sum), heights = [64, 36, 36, 40], cells = [];
-  const add = (column, row, text, colspan = 1, rowspan = 1, bold = false, size = 19) => {
-    const cellWidth = widths.slice(column, column + colspan).reduce((a, b) => a + b, 0);
-    context.font = `${bold ? 'bold ' : ''}${size}px Arial`;
-    const lines = wrap(text, cellWidth - 12), required = lines.length * size * 1.22 + 12;
-    const available = heights.slice(row, row + rowspan).reduce((a, b) => a + b, 0);
-    if (required > available) heights[row + rowspan - 1] += required - available;
-    cells.push({ column, row, cellWidth, rowspan, lines, bold, size });
+  const add = (p_column, p_row, p_text, p_colspan = 1, p_rowspan = 1, p_bold = false, p_size = 19, p_subtext = '') => {
+    const cellWidth = widths.slice(p_column, p_column + p_colspan).reduce((p_sum, p_width) => p_sum + p_width, 0);
+    const parts = [{ text: p_text, size: p_size, bold: p_bold }];
+    if (p_subtext) parts.push({ text: p_subtext, size: 17, bold: false });
+    const lines = parts.flatMap(p_part => {
+      const font = `${p_part.bold ? 'bold ' : ''}${p_part.size}px Arial`;
+      context.font = font;
+      return wrap(p_part.text, cellWidth - 12).map(p_line => ({ text: p_line, font, height: p_part.size * 1.22 }));
+    });
+    const textHeight = lines.reduce((p_sum, p_line) => p_sum + p_line.height, 0);
+    const available = heights.slice(p_row, p_row + p_rowspan).reduce((p_sum, p_height) => p_sum + p_height, 0);
+    const required = textHeight + 12;
+    if (required > available) heights[p_row + p_rowspan - 1] += required - available;
+    cells.push({ column: p_column, row: p_row, cellWidth, rowspan: p_rowspan, lines, textHeight });
   };
   add(0, 0, header.gestiuneName || header.type, 7, 1, true, 23);
-  add(7, 0, header.caption, 1, 4, true, 25);
+  add(7, 0, header.caption, 1, 4, true, 25, header.subtext);
   add(0, 1, 'Număr\ndocument', 1, 2, true);
   add(1, 1, 'Data', 3, 1, true);
   add(4, 1, TYPES[header.type] || header.type, 3, 1, true, 21);
@@ -43,9 +51,12 @@ export function drawVoucherHeader(context, top, left, width, header, wrap) {
     const y = top + heights.slice(0, cell.row).reduce((a, b) => a + b, 0);
     const height = heights.slice(cell.row, cell.row + cell.rowspan).reduce((a, b) => a + b, 0);
     context.strokeRect(x, y, cell.cellWidth, height);
-    context.font = `${cell.bold ? 'bold ' : ''}${cell.size}px Arial`;
-    cell.lines.forEach((line, index) => context.fillText(line, x + cell.cellWidth / 2,
-      y + height / 2 + (index - (cell.lines.length - 1) / 2) * cell.size * 1.22));
+    let lineTop = y + (height - cell.textHeight) / 2;
+    for (const line of cell.lines) {
+      context.font = line.font;
+      context.fillText(line.text, x + cell.cellWidth / 2, lineTop + line.height / 2);
+      lineTop += line.height;
+    }
   }
   context.restore();
   let bottom = top + heights.reduce((a, b) => a + b, 0) + 20;

@@ -3,6 +3,8 @@ from collections import defaultdict
 from decimal import Decimal, localcontext
 from . import numeric, report_query, report_store, stock, oi_accounts, stock_valuation, report_receipt_dates, report_purchase_order
 from .nomenclatoare import NomError
+from .report_balance import alphabetical
+from .repository import ScopedRepository
 
 REQUIRED_FIELDS = {
     'oi_documents': 'document number date receiver party giver giver_name category account warehouse_category warehouse_account explanation annulled line_id variant quantity price value family',
@@ -102,10 +104,11 @@ def storno_display(row):
     return displayed
 
 
-def documents(source, family=None, *, include_returns=False):
+def documents(source, family=None, *, include_returns=False, p_voucher_accounts=False):
     metadata, ctx = source.metadata(), source.ctx
     kind = 'receipts' if family in ('nir', 'storno') or family is None else 'consumption'
     out = []
+    account_labels = defaultdict(set)
     for raw in source.rows(kind):
         if raw['annulled'] or family is not None and raw['family'] != family and not (include_returns and raw['family'] == 'br'):
             continue
@@ -113,6 +116,9 @@ def documents(source, family=None, *, include_returns=False):
         if info is None:
             raise NomError('REPORT_SOURCE', 'Linia de document nu are o variantă în contextul raportului.', 409)
         row = {**info, **raw}
+        # The heading describes the whole voucher, even when only some products are selected.
+        if p_voucher_accounts and row['family'] == 'bc' and (label := str(row.get('account') or '').strip()):
+            account_labels[row['document']].add(label)
         if not accepted(row, source.params):
             continue
         value = raw['value']
@@ -134,6 +140,20 @@ def documents(source, family=None, *, include_returns=False):
         # Normalize only the FCS document report. Centralizers and stock paths
         # retain their existing sign handling; do not subtract storno twice.
         out.append(storno_display(row) if family == 'storno' else row)
+    if p_voucher_accounts:
+        if any(row['family'] == 'bc' and row.get('header_category') is not None
+               and row['document'] not in account_labels for row in out):
+            repo = ScopedRepository(source.cursor, ctx['subunit'], ctx['gestiune'])
+            header_labels = {row['IdMasina']: (row['Masina'] or '').strip()
+                             for row in repo.select('VC_Masini', columns=('IdMasina', 'Masina'))}
+        else:
+            header_labels = {}
+        voucher_accounts = {doc: sorted(labels, key=lambda p_label: (alphabetical(p_label), p_label))
+                            for doc, labels in account_labels.items()}
+        for row in out:
+            if row['family'] == 'bc':
+                fallback = header_labels.get(row.get('header_category'))
+                row['voucher_accounts'] = voucher_accounts.get(row['document'], [fallback] if fallback else [])
     return out
 
 
@@ -237,7 +257,9 @@ def dataset(source, spec):
         return rows
     family = spec.get('family')
     if kind in ('documents', 'document_summary'):
-        rows = documents(source, None if spec.get('include_storno') else family, include_returns=spec.get('include_returns', False))
+        rows = documents(source, None if spec.get('include_storno') else family,
+                         include_returns=spec.get('include_returns', False),
+                         p_voucher_accounts=kind == 'documents' and family == 'bc')
         if spec.get('include_storno'):
             rows = [storno_display(row) if row['family'] == 'storno' else row for row in rows]
             rows.sort(key=lambda row: (row['date'], row['document']), reverse=True)

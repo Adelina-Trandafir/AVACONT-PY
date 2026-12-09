@@ -296,7 +296,7 @@ def salveaza_burse(cursor, db_name, user, c):
     def antet_op(p, info_partener):
         cod_ang, cod_ind = _cod(p, info_partener)
         return {"IdSubunitate": sid, "DenUnitate": den_unit, "CFUnitate": cf_unit, "pBIC": TREZORERIE_BIC, "CodAngajament": cod_ang, "CodIndicator": cod_ind,
-                "CodProgram": program}
+                "CodProgram": program, "Tip": "B"}
 
     total = sum((r["Suma"] for r in copii), Decimal(0))
     plati, parte_evidenta = [], []

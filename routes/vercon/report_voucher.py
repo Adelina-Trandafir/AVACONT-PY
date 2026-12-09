@@ -33,6 +33,8 @@ def header(spec, row, ctx, gestiune_name=''):
 
     cell(0, 0, gestiune_name or ctx['type'], colspan=7, bold=True, size=10)
     cell(7, 0, title, rowspan=4, bold=True, size=12)
+    if family == 'bc' and row.get('voucher_accounts'):
+        cells[-1].update(subtext='\n'.join(row['voucher_accounts']), subtext_size=8)
     cell(0, 1, 'Număr\ndocument', rowspan=2, bold=True)
     cell(1, 1, 'Data', colspan=3, bold=True)
     cell(4, 1, TYPES.get(ctx['type'], ctx['type']), colspan=3, bold=True, size=9)

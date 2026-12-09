@@ -20,7 +20,7 @@ from utils.clock import utc_now
 from decimal import Decimal, InvalidOperation
 
 from . import numeric
-from .capabilities import MF
+from .capabilities import MF, OI
 
 _CONTROL = re.compile(r'[\x00-\x08\x0b\x0c\x0e-\x1f]')
 _MASKED_IN_AUDIT = frozenset({'CNP'})
@@ -109,6 +109,10 @@ def category_types(gestiune_type):
     return {'MF': [('MFM', 'MAGAZIE'), ('MFF', 'FOLOSINȚĂ')],
             'OI': [('OIM', 'MAGAZIE'), ('OIF', 'FOLOSINȚĂ')],
             'ALIMENTE': [('ALIMENTE', 'ALIMENTE')]}.get(gestiune_type, [])
+
+
+def _is_use_account(p_tip):
+    return str(p_tip or '').strip().upper() in ('OIF', 'MFF', 'FOLOSINTA', 'FOLOSINȚĂ', 'FOLOSINŢĂ')
 
 
 def fields_for(spec, gestiune_type):
@@ -256,6 +260,8 @@ def lookups(repo, kind, gestiune_type):
         if field['type'] == 'ref':
             target = spec_of(field['ref'])
             rows = sorted(repo.select(target['table'], {'Activ': 1}), key=_sort_key(target))
+            if kind == 'produse' and field['key'] == 'IdMasina' and gestiune_type in (OI, MF):
+                rows = [row for row in rows if not _is_use_account(row.get('TIP'))]
             out[field['key']] = [{'id': r[target['pk']], 'label': r[target['title']] or ''} for r in rows]
     return out
 
@@ -303,6 +309,18 @@ def _allow_nom_write(kind):
         raise NomError('PRICES_FROM_NIR_ONLY', 'Prețurile se adaugă și se modifică numai din NIR.', 403)
 
 
+def _require_product_account(p_repo, p_gestiune_type, p_account_id):
+    if p_gestiune_type not in (OI, MF):
+        return
+    accounts = p_repo.select('VC_Masini', {'IdMasina': p_account_id}, columns=('TIP',), for_update=True)
+    if not accounts:
+        raise NomError('INVALID', 'Corectați câmpurile marcate.', 422,
+                       {'IdMasina': 'Contul ales nu mai există în această gestiune.'})
+    if _is_use_account(accounts[0].get('TIP')):
+        raise NomError('INVALID', 'Corectați câmpurile marcate.', 422,
+                       {'IdMasina': 'Alegeți un cont de magazie. Conturile în folosință se folosesc prin bonuri.'})
+
+
 def create(repo, cursor, ctx, kind, gestiune_type, scale, values, parent=None, request_key=None, request_id=None):
     """Insert one row. ctx = {subunit, gestiune, email}. Returns (row as presented, replayed)."""
     _allow_nom_write(kind)
@@ -317,6 +335,8 @@ def create(repo, cursor, ctx, kind, gestiune_type, scale, values, parent=None, r
                 raise NomError('KEY_REUSED', 'Cheia cererii a fost folosită pentru altă cerere.', 409)
             return json.loads(seen['Result']), True
     cleaned = clean(spec, gestiune_type, values, scale, repo)
+    if kind == 'produse':
+        _require_product_account(repo, gestiune_type, cleaned['IdMasina'])
     if kind == 'produse' and cleaned.get('CPV'):
         from .cpv_catalog import validate
         validate(cursor, cleaned['CPV'])
@@ -371,6 +391,7 @@ def update(repo, cursor, ctx, kind, gestiune_type, scale, row_id, values, base_v
         if row_id in blocked_ids(cursor, ctx['subunit'], ctx['gestiune'], 'produse'):
             raise NomError('PRODUCT_ACCOUNT_LOCKED', 'Contul unui produs cu mișcări nu poate fi modificat.', 409,
                            {'IdMasina': 'Produsul are mișcări; contul rămâne cel original.'})
+        _require_product_account(repo, gestiune_type, cleaned['IdMasina'])
     if kind == 'produse' and cleaned.get('CPV') and cleaned['CPV'] != before.get('CPV'):
         from .cpv_catalog import validate
         validate(cursor, cleaned['CPV'])

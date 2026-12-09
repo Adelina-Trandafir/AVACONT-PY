@@ -226,16 +226,17 @@ def primite_cu_receptie(cursor, ids_primita, bucata=500):
 def creeaza_op(cursor, antet, user, numar=None):
     """Inserts the order and returns (IdOP, NrOP) with the REAL number, read under lock (or the `numar` the caller already took under lock in the same transaction,
     because the number is written on the payment document first). antet: IdOper, IdSubunitate, DataOP, Valoare, Explicatie, Documente, IdPartener, DenPartener,
-    CFPartener, ContBeneficiar, bBIC, DenUnitate, CFUnitate, ContUnitate, pBIC, CodAngajament, CodIndicator, CodProgram."""
+    CFPartener, ContBeneficiar, bBIC, DenUnitate, CFUnitate, ContUnitate, pBIC, CodAngajament, CodIndicator, CodProgram, and (slice OP01-01) Tip: the kind of
+    beneficiary, F suppliers (the default), B scholarships, S salaries, T transport."""
     if numar is None:
         numar = numar_op_urmator(cursor, antet["IdSubunitate"], blocheaza=True)
     cursor.execute(
         "INSERT INTO TZ_OPuri (IdOper, IdSubunitate, NrOP, DataOP, Valoare, Explicatie, Documente, IdPartener, DenPartener, CFPartener, ContBeneficiar, bBIC, "
-        "DenUnitate, CFUnitate, ContUnitate, pBIC, CodAngajament, CodIndicator, CodProgram, Auto, DataIN, UN) "
-        "VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, 1, NOW(), %s)",
+        "DenUnitate, CFUnitate, ContUnitate, pBIC, CodAngajament, CodIndicator, CodProgram, Auto, Tip, DataIN, UN) "
+        "VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, 1, %s, NOW(), %s)",
         (antet["IdOper"], antet["IdSubunitate"], numar, antet["DataOP"], antet["Valoare"], antet["Explicatie"], antet.get("Documente"), antet.get("IdPartener"),
          antet.get("DenPartener"), antet.get("CFPartener"), antet.get("ContBeneficiar"), antet.get("bBIC"), antet.get("DenUnitate"), antet.get("CFUnitate"),
-         antet.get("ContUnitate"), antet.get("pBIC"), antet.get("CodAngajament"), antet.get("CodIndicator"), antet.get("CodProgram"), user))
+         antet.get("ContUnitate"), antet.get("pBIC"), antet.get("CodAngajament"), antet.get("CodIndicator"), antet.get("CodProgram"), antet.get("Tip") or "F", user))
     return cursor.lastrowid, numar
 
 

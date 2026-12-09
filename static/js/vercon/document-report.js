@@ -42,9 +42,10 @@ export async function documentReport({ api, selection, family, document, header 
         if (!current()) return null;
       }
     }
-    const formHeader = voucherHeader(selection, family, header, sections[0]?.rows || [], title);
+    const formHeader = voucherHeader(selection, family, header, sections[0]?.rows || [], title, document?.header?.accounts);
     const localSections = formHeader ? sections.flatMap(section => section.title !== 'Antet' ? [section]
-      : [{ ...section, title: 'Date suplimentare', rows: section.rows.filter(row => row.value && /cont|categorie|explicații/i.test(row.label)) }]
+      : [{ ...section, title: 'Date suplimentare', rows: section.rows.filter(p_row => p_row.value
+        && (family === 'bc' ? /explicații/i : /cont|categorie|explicații/i).test(p_row.label)) }]
         .filter(section => section.rows.length)) : sections;
     const frozenSections = localSections.map(section => ({ ...section,
       rows: section.rows.map(row => family === 'storno' ? stornoDisplay(row) : { ...row }) }));

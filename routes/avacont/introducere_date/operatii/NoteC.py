@@ -47,3 +47,5 @@ from .NoteC_burse import (  # noqa: F401,E402
     salveaza_burse)
 from .NoteC_burse_elimina import (  # noqa: F401,E402
     elimina_burse)
+from .NoteC_opuri import (  # noqa: F401,E402
+    salveaza_op, sterge_op, FARA_COD_ANGAJAMENT)
