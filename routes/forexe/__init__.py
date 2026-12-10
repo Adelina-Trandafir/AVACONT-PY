@@ -181,3 +181,6 @@ from . import finantare_cont  # noqa: E402,F401
 # finantare.org, each line linked to the nomenclator only by key, slice ORG0-02. After finantare_cont
 # (it reuses its role check).
 from . import finantare_buget  # noqa: E402,F401
+# finantare_buget_trim.py = GET/POST /api/forexe/finantare/bugete-trim: the same versions WITH THEIR QUARTERS (Excel files), slice AV25-01.
+# After finantare_buget (it reuses its helpers).
+from . import finantare_buget_trim  # noqa: E402,F401
