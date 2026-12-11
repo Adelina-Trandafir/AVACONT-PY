@@ -6,6 +6,7 @@ file of the site («Download Excel»): the whole budget of the version, quarter 
 saved: it is the difference between its budget and the one of the version before it, worked out by the client.
 
     GET  /api/forexe/finantare/bugete-trim   {"cui_unitate", "versiuni": [ {id_finantare, denumire, data_text, data, motiv, tip, an, nr_linii} ]}
+                                             (?linii=1: the newest version also has "linii", its expense lines, see _linii_versiune - slice AV25-04)
                                              only the versions whose quarters are saved (ORG_Buget.DataVersiune is not NULL)
     POST /api/forexe/finantare/bugete-trim   one version: {"id_finantare", "denumire", "data_text", "data", "motiv", "tip", "cui_unitate",
                                                            "linii": [ {sursa, cf, ce, trim1..4} ]}
@@ -103,10 +104,28 @@ def _tabela(venit):
     return ("ORG_BugetVenit", "IdClsfV") if venit else ("ORG_BugetCheltuiala", "IdClsf")
 
 
+def _text_suma(valoare):
+    """An amount as text (no float on the way), None stays None."""
+    return None if valoare is None else str(valoare)
+
+
+def _linii_versiune(cursor, id_finantare):
+    """The EXPENSE lines of one saved version (slice AV25-04): source, functional and economic code without dots, quarters.
+    A new rectification is measured against them (what it changed = its budget minus this one). Revenue lines are not compared."""
+    cursor.execute(
+        "SELECT C.SS AS SS, C.ClsfF AS ClsfF, C.ClsfE AS ClsfE, C.Denumire AS Denumire, L.Trim1, L.Trim2, L.Trim3, L.Trim4 "
+        "FROM ORG_Buget B INNER JOIN ORG_BugetCheltuiala L ON L.IdOrgBuget = B.IdOrgBuget "
+        "INNER JOIN Clasificatii C ON C.IDClsf = L.IdClsf WHERE B.IdBugetFinantare = %s", (id_finantare,))
+    return [{"sursa": r["SS"][len(_SECTOR):], "clsf_f": r["ClsfF"], "clsf_e": r["ClsfE"], "denumire": r["Denumire"],
+             "trim1": _text_suma(r["Trim1"]), "trim2": _text_suma(r["Trim2"]),
+             "trim3": _text_suma(r["Trim3"]), "trim4": _text_suma(r["Trim4"])} for r in cursor.fetchall()]
+
+
 @forexe_bp.route("/api/forexe/finantare/bugete-trim", methods=["GET"])
 @require_session
 def get_finantare_bugete_trim():
-    """The versions whose quarters are saved (no lines: the client only needs to know which ones), with the unit's own fiscal code."""
+    """The versions whose quarters are saved, with the unit's own fiscal code. With ?linii=1 the NEWEST one also carries its expense
+    lines (slice AV25-04): [ {sursa, clsf_f, clsf_e, denumire, trim1..4} ], the codes as Clasificatii holds them (no dots)."""
     refuz = _refuza_rol()
     if refuz is not None:
         return refuz
@@ -125,6 +144,8 @@ def get_finantare_bugete_trim():
         versiuni = [{"id_finantare": int(r["IdBugetFinantare"]), "denumire": r["Denumire"], "data_text": r["DataText"],
                      "data": r["DataVersiune"].isoformat(), "motiv": r["Motiv"], "tip": r["Tip"], "an": int(r["An"]),
                      "nr_linii": int(r["NrLinii"])} for r in cursor.fetchall()]
+        if versiuni and request.args.get("linii") == "1":
+            versiuni[0]["linii"] = _linii_versiune(cursor, versiuni[0]["id_finantare"])
         return json_utf8({"cui_unitate": unit_cui(cursor, db_name), "versiuni": versiuni}, 200)
     except Exception as e:
         logger.error("[forexe.finantare_buget_trim] GET: %s", e, exc_info=True)

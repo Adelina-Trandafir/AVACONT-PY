@@ -3,6 +3,9 @@ admin_query.py -- the verb of KBotAdmin's tree group «_Interogari» (page «Tab
 
     query-run --db D --sql-b64 B [--params-b64 P] [--limit N]
                                             run one query text, written by the owner in KBotAdmin's own catalog, on database D
+    query-run-many --dbs D1,D2,... --statements-b64 B [--limit N]
+                                            (SLICE-ME23-01, page «Interogari pe baze») a whole batch in ONE call: every text of the JSON array B on
+                                            every named database, one connection; the same checks, per text, as query-run
 
 The query texts live in KBotAdmin (KBotAdmin/Interogari/*.sql), not on the server and not in the databases: the text travels
 here, is checked, runs once, and nothing is stored. A parameter is written :name in the text; its value comes from
@@ -32,6 +35,8 @@ from routes.schema_sync.schema_common import connect
 
 MAX_LIMIT = 5000
 DEFAULT_LIMIT = 2000
+MAX_STATEMENTS = 50          # query-run-many: texts in one call
+MAX_TOTAL_ROWS = 100000      # query-run-many: rows of all the results together; past it the other databases are not read (keeps the answer small enough for SSH)
 TEXT_CAP = 32000
 STATEMENT_SECONDS = 60
 
@@ -216,12 +221,14 @@ def _columns(description, fetched):
     return out
 
 
-def cmd_query_run(args):
-    sql = _b64_text(args.sql_b64, "Textul interogarii")
-    limit = args.limit
+def _check_limit(limit):
     if limit < 1 or limit > MAX_LIMIT:
         raise AdminError("Numarul de randuri cerut trebuie sa fie intre 1 si %d." % MAX_LIMIT)
-    params = _load_params(args.params_b64)
+
+
+def _checked_text(sql, params_b64):
+    """The text to run, after the checks listed at the top of the file; AdminError when it must not run."""
+    params = _load_params(params_b64)
     literals = {name: _literal(value, name) for name, value in params.items()}
     text, code, _used = _scan(sql, literals)
     code = code.rstrip("; \t\r\n")
@@ -234,47 +241,194 @@ def cmd_query_run(args):
     found = _RX_FORBIDDEN.search(code)
     if found:
         raise AdminError("Interogarea nu poate contine «%s»." % found.group(0).upper())
-    text = text.rstrip("; \t\r\n")
+    return text.rstrip("; \t\r\n")
+
+
+def _run_on(conn, db, text, limit):
+    """Runs one checked text on one database of an open connection; the answer has the shape of db-table's."""
+    conn.database = db
+    cur = conn.cursor(buffered=True)   # sql_select_limit below keeps what is buffered to one page
+    try:
+        # The backslash escapes of _literal assume this mode is off; a query that sets nothing else keeps the server's own.
+        cur.execute("SET SESSION sql_mode = REPLACE(@@sql_mode, 'NO_BACKSLASH_ESCAPES', '')")
+        cur.execute("SET SESSION max_statement_time = %d" % STATEMENT_SECONDS)
+        cur.execute("SET SESSION sql_select_limit = %d" % (limit + 1))      # one row more than a page: tells that there is more
+        cur.execute("START TRANSACTION READ ONLY")
+        started = time.monotonic()
+        cur.execute(text)
+        description = cur.description
+        if description is None:
+            raise AdminError("Interogarea nu intoarce randuri.")
+        fetched = cur.fetchall()
+        elapsed = int((time.monotonic() - started) * 1000)
+        has_more = len(fetched) > limit
+        fetched = _as_text(fetched[:limit], description)
+        columns = _columns(description, fetched)
+        types = [c["data_type"] for c in columns]
+        rows = [[_cell(v, types[i]) for i, v in enumerate(row)] for row in fetched]
+        cur.execute("ROLLBACK")
+    finally:
+        cur.close()
+    return {"db": db, "columns": columns, "elapsed_ms": elapsed,
+            "page": {"offset": 0, "limit": limit, "rows": rows, "has_more": has_more}}
+
+
+def cmd_query_run(args):
+    sql = _b64_text(args.sql_b64, "Textul interogarii")
+    _check_limit(args.limit)
+    text = _checked_text(sql, args.params_b64)
 
     conn = connect()
     try:
         dbs = _resolve_db(conn, args.db)
         if (args.db or "").upper() == "ALL" or len(dbs) != 1:
             raise AdminError("Alegeti o singura baza.")
-        conn.database = dbs[0]
-        cur = conn.cursor(buffered=True)   # sql_select_limit below keeps what is buffered to one page
+        return _run_on(conn, dbs[0], text, args.limit)
+    finally:
+        if conn.is_connected():
+            conn.close()
+
+
+def _load_statements(statements_b64):
+    """The list of query texts of --statements-b64 (base64 of a JSON array of strings)."""
+    try:
+        statements = json.loads(_b64_text(statements_b64, "Lista de interogari"))
+    except ValueError as err:
+        raise AdminError("Lista de interogari nu poate fi citita: %s" % err)
+    if not isinstance(statements, list) or not statements or not all(isinstance(s, str) for s in statements):
+        raise AdminError("Lista de interogari trebuie sa fie un sir de texte, cu cel putin unul.")
+    if len(statements) > MAX_STATEMENTS:
+        raise AdminError("Cel mult %d interogari deodata." % MAX_STATEMENTS)
+    return statements
+
+
+def cmd_query_run_many(args):
+    """
+    The whole batch in one call: every statement on every named database, over ONE connection. A statement that is not allowed refuses the whole call
+    before anything runs; a database that cannot be used (it does not exist, the statement fails there) gives its own result with an error_text and the
+    rest goes on. The answer is {"results": [{"db", "statement", ...db-table's shape or "error_text"}]}, statement by statement, databases in the order given.
+    """
+    _check_limit(args.limit)
+    statements = _load_statements(args.statements_b64)
+    texts = []
+    for index, sql in enumerate(statements):
         try:
-            # The backslash escapes of _literal assume this mode is off; a query that sets nothing else keeps the server's own.
+            texts.append(_checked_text(sql, ""))
+        except AdminError as err:
+            raise AdminError("Interogarea %d: %s" % (index + 1, err))
+    names = [n.strip() for n in (args.dbs or "").split(",") if n.strip()]
+    if not names:
+        raise AdminError("Alegeti cel putin o baza.")
+
+    conn = connect()
+    try:
+        targets = []                    # (name asked for, database or None, why not)
+        for name in names:
+            try:
+                found = _resolve_db(conn, name)
+                if name.upper() == "ALL" or len(found) != 1:
+                    raise AdminError("Dati bazele pe nume, nu ALL.")
+                targets.append((name, found[0], ""))
+            except AdminError as err:
+                targets.append((name, None, str(err)))
+        results, total = [], 0
+        for index, text in enumerate(texts):
+            for name, db, why in targets:
+                item = {"db": db or name, "statement": index}
+                if db is None:
+                    item["error_text"] = why
+                elif total >= MAX_TOTAL_ROWS:
+                    item["error_text"] = "S-a atins limita de %d randuri pentru o rulare; baza nu a fost citita." % MAX_TOTAL_ROWS
+                else:
+                    try:
+                        answer = _run_on(conn, db, text, args.limit)
+                        total += len(answer["page"]["rows"])
+                        item.update(answer)
+                    except Exception as err:        # this database only: the others still run (the message goes to the operator)
+                        item["error_text"] = str(err)
+                        try:
+                            conn.rollback()
+                        except Exception:
+                            pass
+                results.append(item)
+        return {"results": results}
+    finally:
+        if conn.is_connected():
+            conn.close()
+
+
+def cmd_query_check(args):
+    """
+    SLICE-ME23-03: asks the server whether each statement is valid on ONE database, without running it. Every text goes through the same rules as query-run, then
+    PREPARE (parse and resolve tables and columns, nothing executed) and DEALLOCATE PREPARE. The answer is {"db", "count", "diagnostics": [...], "unchecked": [...]}:
+    a diagnostic has statement (from 0), kind (rule / syntax / schema / server), message and errno; "unchecked" lists the statements this server cannot PREPARE
+    (errno 1295, e.g. some SHOW forms): they are neither valid nor invalid. The connection is READ ONLY and closed at the end.
+    """
+    from mysql.connector import Error as DbError
+
+    statements = _load_statements(args.statements_b64)
+    if (args.db or "").upper() == "ALL":
+        raise AdminError("Alegeti o singura baza pentru verificare.")
+    conn = connect()
+    try:
+        found = _resolve_db(conn, args.db)
+        if len(found) != 1:
+            raise AdminError("Alegeti o singura baza pentru verificare.")
+        db = found[0]
+        conn.database = db
+        cur = conn.cursor()
+        try:
             cur.execute("SET SESSION sql_mode = REPLACE(@@sql_mode, 'NO_BACKSLASH_ESCAPES', '')")
             cur.execute("SET SESSION max_statement_time = %d" % STATEMENT_SECONDS)
-            cur.execute("SET SESSION sql_select_limit = %d" % (limit + 1))      # one row more than a page: tells that there is more
             cur.execute("START TRANSACTION READ ONLY")
-            started = time.monotonic()
-            cur.execute(text)
-            description = cur.description
-            if description is None:
-                raise AdminError("Interogarea nu intoarce randuri.")
-            fetched = cur.fetchall()
-            elapsed = int((time.monotonic() - started) * 1000)
-            has_more = len(fetched) > limit
-            fetched = _as_text(fetched[:limit], description)
-            columns = _columns(description, fetched)
-            types = [c["data_type"] for c in columns]
-            rows = [[_cell(v, types[i]) for i, v in enumerate(row)] for row in fetched]
+            diagnostics, unchecked = [], []
+            for index, sql in enumerate(statements):
+                try:
+                    text = _checked_text(sql, "")
+                except AdminError as err:
+                    diagnostics.append({"statement": index, "kind": "rule", "message": str(err), "errno": None})
+                    continue
+                cur.execute("SET @kbot_check_sql = %s", (text,))     # the text travels as a parameter of a fixed command
+                try:
+                    cur.execute("PREPARE kbot_check FROM @kbot_check_sql")
+                except DbError as err:
+                    if not conn.is_connected():
+                        raise
+                    if err.errno == 1295:                            # not supported by the prepared statement protocol
+                        unchecked.append(index)
+                        continue
+                    kind = "server"
+                    if err.errno in (1064, 1149):
+                        kind = "syntax"
+                    elif err.errno in (1054, 1146):
+                        kind = "schema"
+                    diagnostics.append({"statement": index, "kind": kind, "message": str(err), "errno": err.errno})
+                else:
+                    cur.execute("DEALLOCATE PREPARE kbot_check")
             cur.execute("ROLLBACK")
+            return {"db": db, "count": len(statements), "diagnostics": diagnostics, "unchecked": unchecked}
         finally:
             cur.close()
-        return {"db": dbs[0], "columns": columns, "elapsed_ms": elapsed,
-                "page": {"offset": 0, "limit": limit, "rows": rows, "has_more": has_more}}
     finally:
         if conn.is_connected():
             conn.close()
 
 
 def register(sub):
+    p = sub.add_parser("query-check")
+    p.add_argument("--db", required=True)
+    p.add_argument("--statements-b64", required=True)       # base64 of a JSON array of query texts
+    p.set_defaults(fn=cmd_query_check)
+
     p = sub.add_parser("query-run")
     p.add_argument("--db", required=True)
     p.add_argument("--sql-b64", required=True)
     p.add_argument("--params-b64", default="")
     p.add_argument("--limit", type=int, default=DEFAULT_LIMIT)
     p.set_defaults(fn=cmd_query_run)
+
+    p = sub.add_parser("query-run-many")
+    p.add_argument("--dbs", required=True)                  # comma separated database names
+    p.add_argument("--statements-b64", required=True)       # base64 of a JSON array of query texts
+    p.add_argument("--limit", type=int, default=DEFAULT_LIMIT)
+    p.set_defaults(fn=cmd_query_run_many)

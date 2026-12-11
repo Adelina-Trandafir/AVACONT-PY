@@ -54,6 +54,9 @@ Commands (all read-only unless marked WRITE):
     db-cell --db D --table T --column C (--key-json J | --offset O)    the whole content of one cell (text or blob)
     db-distinct --db D --table T --column C [--where-json J] [--like S]    the values a column holds (pick list of the linked-table jump)
     query-run --db D --sql-b64 B [--params-b64 P] [--limit N]    run one read-only query text of the KBotAdmin catalog «_Interogari» (admin_query.py)
+    query-run-many --dbs D1,D2 --statements-b64 B [--limit N]    the same checks for a JSON array of texts on several databases, in ONE call (admin_query.py, ME23-01)
+    query-check --db D --statements-b64 B    does each text parse and resolve on D? PREPARE only, nothing runs (admin_query.py, ME23-03)
+    query-exec-many --dbs D1,D2 --statements-b64 B    WRITE  DELETE / ALTER TABLE texts on several unit databases in ONE call; not in the server journal, KBotAdmin logs it locally (admin_exec.py, ME23-05)
     backups [--db D]                   the dump files and schema plans (of one database when D is given), with the reason of each dump
     backup-text --path P               the text of one dump / plan file (first 2 MB)
     backup --db D|ALL --reason T       WRITE  dump one database, or every unit database but 000_DEMO, to backup/ (admin_backup.py)
@@ -1183,6 +1186,8 @@ def _parser():
     admin_dbview.register(sub)
     from routes.admin_cli import admin_query
     admin_query.register(sub)
+    from routes.admin_cli import admin_exec
+    admin_exec.register(sub)
     journal_triggers.register(sub, _block)
     journal_page.register(sub)
     return parser
