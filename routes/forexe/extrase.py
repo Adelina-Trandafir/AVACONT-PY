@@ -627,6 +627,8 @@ def import_extrase():
         rezultat["noi"] = [{"pozitie": i, "idexf": r["idexf"]}
                            for i, r in enumerate(rezultat.pop("rezultate"))
                            if r["stare"] == "importat"]
+        # DISP-04: the budget credit order lines («DB...») this import wrote, so the client can ask about the ones left without an order.
+        rezultat["linii_db_noi"] = _linii_db_noi(cursor, [n["idexf"] for n in rezultat["noi"]], rezultat["avertismente"])
         return _json_utf8(rezultat, 200)
 
     except Exception as e:
@@ -637,6 +639,25 @@ def import_extrase():
     finally:
         if conn is not None:
             conn.close()
+
+
+def _linii_db_noi(cursor, idexf: list, avertismente: list) -> list:
+    """
+    DISP-04: the IDFXE of the «DB<number>» lines of the statement files just written. Read after the commit; a failure is logged and said as a warning,
+    never a failed import (the lines are still found by the dispositions window).
+    """
+    if not idexf:
+        return []
+    try:
+        cursor.execute(
+            "SELECT e.IDFXE FROM FX_Extrase e JOIN FX_Extrase_H h ON h.IDEXH = e.IDFXH "
+            "WHERE h.IDEXF IN (" + ", ".join(["%s"] * len(idexf)) + ") AND e.NrDoc REGEXP '^DB[0-9]' ORDER BY e.IDFXE",
+            tuple(idexf))
+        return [int(r[0]) for r in cursor.fetchall()]
+    except Exception as err:
+        logger.error(f"[forexe.extrase.import] linii DB: {err}", exc_info=True)
+        avertismente.append("Extrasele au fost importate, dar liniile de deschideri de credite nu au putut fi citite.")
+        return []
 
 
 def importa_extrase(cursor, extrase, sari_continut_cunoscut=False):

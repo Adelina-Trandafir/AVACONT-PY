@@ -67,3 +67,6 @@ from .introducere_date.burse import burse_salvare  # noqa: E402,F401
 from .introducere_date.transport_cadre import routes as transport_cadre  # noqa: E402,F401
 # introducere_date/burse_stat/  (slices BRS0; the monthly scholarship statement, sql/AVACONT/IntroducereDate/StatBurse/)
 from .introducere_date.burse_stat import routes as burse_stat  # noqa: E402,F401
+# introducere_date/dispozitii/  (slice DISP-04; the Access form Disp2020; sql/AVACONT/IntroducereDate/DispozitiiBugetare/DISP_01_dispozitii.sql)
+#   routes.py -> /api/avacont/dispozitii (context, list, one, salveaza, delete, extrase, extrase/verifica | leaga | dezleaga)   (TZ_Disp_*)
+from .introducere_date.dispozitii import routes as dispozitii  # noqa: E402,F401

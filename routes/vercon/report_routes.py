@@ -8,6 +8,7 @@ from . import report_identity
 from . import report_balance
 from . import report_mf
 from . import report_receipt_dates
+from . import report_limits
 from . import report_purchase_order
 from .stock_routes import optional_id
 
@@ -16,10 +17,8 @@ def selected_ids(key):
     raw = request.values.get(key + '_ids')
     if raw is None:
         return None
+    parts = report_limits.split(raw)
     try:
-        parts = raw.split(',')
-        if not 1 <= len(parts) <= 1000:
-            raise ValueError()
         if key == 'supplier':
             values = list(dict.fromkeys(fiscal_suppliers.code(part) for part in parts))
             if any(not value or len(value) > 50 for value in values):
@@ -39,10 +38,8 @@ def selected_receipts():
     raw = request.values.get('receipt_selection')
     if raw is None:
         return None
+    items = report_limits.split(raw)
     try:
-        items = raw.split(',')
-        if not 1 <= len(items) <= 1000:
-            raise ValueError()
         chosen = set()
         for item in items:
             parts = item.split(':')
@@ -68,10 +65,8 @@ def selected_outgoing():
     raw = request.values.get('outgoing_selection')
     if raw is None:
         return None
+    items = report_limits.split(raw)
     try:
-        items = raw.split(',')
-        if not 1 <= len(items) <= 1000:
-            raise ValueError()
         chosen = set()
         for item in items:
             parts = item.split(':')
@@ -111,7 +106,7 @@ def register(bp, guard, scoped, session, build):
                 if len(ids) == 1:
                     params[key] = ids[0]
                 else:
-                    params[key + '_ids'] = ids
+                    params[key + '_ids'] = set(ids)   # tested once per report row
         for key in ('show_without_movements', 'page_break_accounts', 'group_by_receivers'):
             value = request_values.get(key, '0')
             if value not in ('0', '1'):

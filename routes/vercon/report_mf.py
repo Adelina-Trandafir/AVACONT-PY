@@ -1,7 +1,7 @@
 """Shared OI/MF selection identities and MF asset/holder catalogue. Read-only."""
 from collections import defaultdict
 from decimal import Decimal
-from . import bu_mf, stock
+from . import bu_mf, report_limits, stock
 from .nomenclatoare import NomError
 
 
@@ -11,10 +11,8 @@ SELECTION_MODES = ('balance', 'bons', 'depreciation', 'inventory')
 def parse_selection(raw):
     if raw is None:
         return None
+    items = report_limits.split(raw)
     try:
-        items = raw.split(',')
-        if not 1 <= len(items) <= 1000:
-            raise ValueError()
         chosen = set()
         for item in items:
             parts = item.split(':')

@@ -40,6 +40,7 @@ import { changeDocumentNumber } from './number-change.js';
 import { changeDocumentSupplier } from './supplier-change.js';
 import { showReceiptEfactura } from './efactura-view.js';
 import { headerFit } from './header-fit.js';
+import { documentSearch, SEARCH_FAMILIES } from './document-search.js';
 
 // Keep the modal implementation available; receipt editing temporarily stays inline.
 const RECEIPT_MODAL_ENABLED = false;
@@ -102,6 +103,10 @@ export function mountDocuments(host, opts) {
   const lazy = family === 'nir';
   const createReceipts = () => receiptTree(params => opts.api(url('/tree', `&${new URLSearchParams(params)}`)), () => bonOrder.byDate);
   let receipts = lazy ? createReceipts() : null;
+  // VC08-27: the box above the saved tree; while it holds a text the tree has only the documents found by the server.
+  const search = SEARCH_FAMILIES.includes(family) ? documentSearch({ family, changed: () => showSearch(), failed: error => report(error),
+    fetch: text => opts.api(url('/search', `&q=${encodeURIComponent(text)}`)) }) : null;
+  let openBeforeSearch = null;
   const allocation = family === 'nir' ? receiptAllocation({ api: opts.api, selection: opts.sel, draft: () => state.draft, mode: () => state.mode }) : null;
   const intake = family === 'nir' ? efacturaIntake({ api: opts.api, sel: opts.sel }) : null;   // VC06-07: invoices the accountant sent from K-BOT
   const numbering = documentNumbers({ family, state, allocation, selection: opts.sel, api: opts.api,
@@ -203,6 +208,7 @@ export function mountDocuments(host, opts) {
       console.error('[VERCON] Receipt product catalog missing from response', { path: url('/lookups'), fields: Object.keys(lookups || {}) });
       throw new Error('Serverul nu a trimis lista produselor pentru recepție. Documentul nu poate fi încărcat.');
     }
+    await search?.rerun(); if (abort.signal.aborted || generation !== loadGeneration) return;
     treeDirty = true; Object.assign(state, { docs: list.documents || [], canWrite: list.can_write && !list.closed, canChangeSupplier: !!list.can_write, closed: list.closed, zec: list.zec, lookups });
     side?.configureCache(lookups.warehouse_statement_cache);
     if (config.source) state.sources = (await opts.api(url('/sources'))).documents;
@@ -210,16 +216,29 @@ export function mountDocuments(host, opts) {
   // The open nodes of the saved tree: of the live tree, or kept for the next one while it is hidden.
   const openNodes = () => savedTree ? savedTree.expandedNodes : (treeHost._vcExpanded ||= new Set());
   async function refresh() {
+    await search?.rerun();
     if (lazy) {
       const source = receipts, shown = await source.refresh(receiptTarget());
       if (source !== receipts || abort.signal.aborted) return;
-      shown.forEach(id => openNodes().add(id)); treeDirty = true; return;
+      shown.forEach(id => openNodes().add(id)); expandFound(); treeDirty = true; return;
     }
     const answer = await opts.api(url('/list')); if (!abort.signal.aborted) {
       state.docs = answer.documents; treeDirty = true;
       const selected = state.docs.find(doc => doc.id === state.doc?.id);
       if (selected) openNodes().add(bonOrder.branch(selected));
+      expandFound();
     }
+  }
+  // VC08-27: every branch of a search result is open; the branches open before the search come back when the box is emptied.
+  function expandFound() { if (search?.active()) treeNodes().forEach(node => openNodes().add(node.id)); }
+  function showSearch() {
+    if (abort.signal.aborted) return;
+    if (search.active()) {
+      openBeforeSearch ||= new Set(openNodes()); openNodes().clear(); expandFound();
+    } else if (openBeforeSearch) {
+      openNodes().clear(); openBeforeSearch.forEach(id => openNodes().add(id)); openBeforeSearch = null;
+    }
+    treeDirty = true; paintSaved();
   }
   const receiptTarget = () => state.doc ? { cf: state.doc.header.CodFiscal || '', month: monthKey(state.doc.header.Data) } : null;
   async function changeTreeOrder() {
@@ -233,12 +252,13 @@ export function mountDocuments(host, opts) {
       const shown = lazy ? await source.reveal(receiptTarget()) : selected ? [bonOrder.branch(selected)] : [];
       if (source !== receipts || sequence !== treeOrderSequence || abort.signal.aborted) return;
       openNodes().clear(); shown.forEach(id => openNodes().add(id));
+      if (search?.active()) { openBeforeSearch = new Set(shown); expandFound(); }
       treeDirty = true; paintSaved();
     } finally { if (tree) tree.treeElement.inert = false; }
   }
   // A branch of the NIR tree was opened: its placeholder child stays until the server answers, then the real children replace it.
   async function opened(id, isOpen) {
-    if (!isOpen || !receipts.needs(id)) return;
+    if (!isOpen || search?.active() || !receipts.needs(id)) return;
     const source = receipts;
     try { await source.expand(id); } catch (error) { if (source === receipts) { openNodes().delete(id); report(error); } }
     if (source !== receipts) return;
@@ -888,7 +908,13 @@ export function mountDocuments(host, opts) {
       } catch (error) { report(error); }
     }, 300);
   }
-  const treeNodes = () => lazy ? receipts.nodes() : bonOrder.nodes(state.docs);
+  function treeNodes() {
+    if (!search?.active()) return lazy ? receipts.nodes() : bonOrder.nodes(state.docs);
+    const nodes = bonOrder.nodes(search.filter(state.docs));
+    // The supplier branches of the NIR tree keep their menu.
+    if (lazy) nodes.forEach(node => { if (node.id.startsWith('party:') && node.id !== 'party:') node.rightIcon = { icon: '⋮', action: 'options', title: 'Opțiuni furnizor' }; });
+    return nodes;
+  }
   function paintSaved() {
     savedHost.hidden = (!!config.holder || mf()) && editing();
     savedHost.inert = custody && editing();
@@ -905,7 +931,7 @@ export function mountDocuments(host, opts) {
     treeUi.clear(); savedTree = null; if (savedHost.hidden) return; treeDirty = false;
     savedTree = paintTree(treeHost, treeNodes(), { title: family === 'bc' ? 'Bonuri salvate' : family === 'storno' ? 'FCS salvate' : 'Documente salvate', showSearchBox: false, collapsed: true, selected: state.doc?.id, onToggle: lazy ? opened : undefined, onSelect: (id) => open(Number(id)).catch(report), onAction: (id, anchor) => {
       if (id.startsWith('party:')) { openMenu(anchor, [{ icon: 'ℹ', label: 'Afișează info furnizor', run: () => showSupplierInfo({ api: opts.api, sel: opts.sel, cf: decodeURIComponent(id.slice(6)) }).catch(report) }]); return; }
-      const doc = lazy ? receipts.find(id) : state.docs.find((item) => String(item.id) === id); if (!doc) return; const run = async (action) => { if (state.doc?.id !== doc.id) await open(doc.id); if (state.doc?.id === doc.id) await action(); };
+      const doc = search?.find(id) || (lazy ? receipts.find(id) : state.docs.find((item) => String(item.id) === id)); if (!doc) return; const run = async (action) => { if (state.doc?.id !== doc.id) await open(doc.id); if (state.doc?.id === doc.id) await action(); };
       const efactura = ['nir', 'storno'].includes(family) ? efacturaMenu(doc, { busy: state.busy, blocked: efacturaBlocked(doc),
         view: () => run(() => showReceiptEfactura({ api: opts.api, selection: opts.sel(), doc: state.doc, owner: dialogs })).catch(report),
         change: mode => run(() => changeSavedEfactura(mode)).catch(report) }) : [];
@@ -920,6 +946,7 @@ export function mountDocuments(host, opts) {
   }
   function paintTreeAdd() {
     bonOrder.mount(custody ? savedHost : treeHost, treeUi, changeTreeOrder, !editing(), report);
+    search?.mount(treeHost, treeUi);
     if (!inline) return;
     const heading = treeHost.querySelector(':scope > h4');
     if (!heading) return;
@@ -1188,7 +1215,7 @@ export function mountDocuments(host, opts) {
     pauseContext(); contextAbort = new AbortController(); currentContext = next;
     side?.setVisible(false);
     custodySide?.setVisible(false);
-    [headerUi, linesUi, treeUi, dialogs].forEach(owner => owner.clear());
+    search?.destroy(); [headerUi, linesUi, treeUi, dialogs].forEach(owner => owner.clear());
     savedTree = null; linesGrid = null; treeHost.replaceChildren(); treeHost._vcExpanded = new Set();
     receipts = lazy ? createReceipts() : null;
     Object.assign(state, { doc: null, draft: null, mode: 'view', dirty: false, requestKey: null, pendingBody: null,

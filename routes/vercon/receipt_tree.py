@@ -32,11 +32,16 @@ def months(cursor, ctx, party=None):
     return [{'month': '%04d-%02d' % (r['y'], r['m']) if r['y'] and r['m'] else 'undated', 'count': r['total']} for r in rows]
 
 
-def documents(cursor, ctx, party=None, month=None):
-    """One supplier or one month; filters remain inside the active exercise."""
-    if party is None and month is None:
+def documents(cursor, ctx, party=None, month=None, ids=None):
+    """One supplier, one month or the listed receipts; filters remain inside the active exercise."""
+    if ids is not None and not ids:
+        return []
+    if party is None and month is None and ids is None:
         raise NomError('INVALID', 'Alegeți furnizorul sau luna.', 400)
     where, params = '', _scope(ctx)
+    if ids is not None:
+        where += ' AND n.IdIntrare IN (%s)' % ','.join(['%s'] * len(ids))
+        params += tuple(ids)
     if party is not None:
         where += " AND COALESCE(n.CodPartener,'')=%s"
         params += (suppliers.code(party),)

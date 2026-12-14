@@ -92,6 +92,11 @@ _LABELS = {
     ("POST", "/api/efactura/facturi/<int:id_factura>/trimite"): "Trimisă o factură la ANAF",
     ("POST", "/api/efactura/primite/sincronizeaza"): "Sincronizate facturile primite de la ANAF",
     ("POST", "/api/efactura/primite/<int:id_primita>/asociere"): "Asociată o factură primită",
+    # Avacont, budget credit orders (slice DISP-04)
+    ("POST", "/api/avacont/dispozitii/salveaza"): "Salvată o dispoziție bugetară",
+    ("DELETE", "/api/avacont/dispozitii/<int:iddisp>"): "Ștearsă o dispoziție bugetară",
+    ("POST", "/api/avacont/dispozitii/extrase/leaga"): "Legată o linie de extras de o dispoziție bugetară",
+    ("POST", "/api/avacont/dispozitii/extrase/dezleaga"): "Dezlegată o linie de extras de o dispoziție bugetară",
 }
 
 

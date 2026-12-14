@@ -33,8 +33,10 @@ export function mountLista(host, opts) {
   const head = el('div', { className: 'vc-grid vc-doc__header' }), meals = el('div', { className: 'vc-lista__meals' });
   const bons = el('div', { className: 'vc-lista__bons' }), bar = el('div', { className: 'vc-actions vc-doc__bar' }), treeHost = el('aside', { className: 'vc-doc__tree' });
   const totalsWrap = el('div', { className: 'vc-lista__totals-wrap' });
-  const overview = el('div', { className: 'vc-lista__overview' }, head, bons);
-  const root = el('section', { className: 'vc-doc vc-doc--lista' }, el('div', { className: 'vc-doc__main' }, el('div', { className: 'vc-doc__titlebar' }, title, pill), overview, meals, bar), treeHost);
+  // VC24-06: the page title sits above the header fields, so the BC panel starts at the top and ends level with the totals.
+  const lead = el('div', { className: 'vc-lista__lead' }, el('div', { className: 'vc-doc__titlebar' }, title, pill), head);
+  const overview = el('div', { className: 'vc-lista__overview' }, lead, bons);
+  const root = el('section', { className: 'vc-doc vc-doc--lista' }, el('div', { className: 'vc-doc__main' }, overview, meals, bar), treeHost);
   host.replaceChildren(root);
   const say = (text = '', bad = false) => {
     if (disposed) return;

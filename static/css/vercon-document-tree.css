@@ -15,6 +15,8 @@
   --action-add-button-radius: 17px;
   --action-add-button-gap: 8px;
 }
+/* SLICE-VC08-27: the search box above the saved-document trees (NIR, BC, BP, BT). */
+.vc-doc .vc-document-search { flex: 0 0 auto; padding: 6px 8px; border-bottom: 1px solid var(--line); }
 .vc-doc .vc-doc__tree .treeview-label { min-width: 0; }
 .vc-doc .vc-doc__tree .treeview-righttext { flex-shrink: 0; }
 .vc-doc--nir .treeview-item.is-bold.is-italic :is(.treeview-label, .treeview-righttext) { font-weight: 700; font-style: italic; }

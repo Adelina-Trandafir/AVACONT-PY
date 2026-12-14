@@ -23,6 +23,7 @@ from . import depreciation_read, documents, lista, mf, oi, protocol, stock_route
 from .capabilities import FormUnavailable
 from .nomenclatoare import NomError
 from . import document_order, food_list_portions, invoice_twins, number_change, receipt_number_change, supplier_change, migration_links, oi_context, oi_register_repair, efactura_association, efactura_receipts, efactura_visibility
+from . import document_search
 
 RIGHT = {'nir': 'receptie', 'storno': 'storno', 'bc': 'consum', 'br': 'retur', 'bp': 'oi_predare', 'bt': 'oi_transfer', 'bs': 'oi_casare', 'lista': 'alimente'}
 FORM_OF = {'lista': 'lista_alimente'}   # the menu key of a family whose name differs
@@ -155,6 +156,7 @@ def register(bp, guard, scoped, open_db):
             raise FormUnavailable('FORBIDDEN', 'Nu aveți dreptul necesar pentru această operație VERCON.', 403)
 
     receipt_context.register(bp, guard, scoped, session, build, _need)
+    document_search.register(bp, guard, scoped, session, build, _need)   # VC08-27
     oi_context.register(bp, guard, scoped, session, build, _need)
     oi_register_repair.register(bp, guard, scoped, session, build, repo_of, _need, RIGHT)
     receipt_routes.register(bp, guard, scoped, session, build, repo_of, _need)
