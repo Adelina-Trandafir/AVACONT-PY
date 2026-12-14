@@ -79,6 +79,7 @@ export function actions({ api, lock, inputs, grids, run, enable }) {
       sendPayload = { ...selection(), assignments: state.assignments.map(a => ({ row: a.row, variant: a.variant, quantity: a.quantity, price_confirmed: a.price_confirmed })) };
     }
     await lock.acquire(state.selection);
+    const wasUncertain = state.uncertain;
     try {
       state.uncertain = true;
       say('Se salvează lotul în VERCON, într-o singură tranzacție…');
@@ -87,6 +88,8 @@ export function actions({ api, lock, inputs, grids, run, enable }) {
       grids.paint(); detail();
       say(`Lot trimis: ${result.assignments} asocieri, ${decimalText(result.new_quantity, 4)} cantitate nouă; ${result.documents.length} documente la 31.12.2025.`, 'success');
     } catch (error) {
+      // slice VC04-08: the session ran out BEFORE anything was written; an earlier lost answer is still unconfirmed
+      if (error.reason === 'SESSION_RESUMED') { state.uncertain = wasUncertain; throw error; }
       if (error.status && error.status < 500) state.uncertain = false;
       if (state.uncertain) throw new Error('Nu am primit confirmarea completă. Reapăsați «Trimite în VERCON» pentru același lot; acesta nu se dublează. ' + error.message);
       throw error;

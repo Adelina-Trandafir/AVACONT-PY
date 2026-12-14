@@ -4,7 +4,7 @@
 // so the ADECHIT preferences are never read or changed.
 import { outputReport } from '../adechit/reports.js';
 import { openPdfReport } from './pdf-preview.js';
-import { portalToken } from './api.js';
+import { portalToken, waitForReconnect } from './api.js';
 
 const PREF_PREFIX = 'vercon.';
 
@@ -20,10 +20,13 @@ export function writePreference(k_key, k_value) {
 export function createDocuments({ context, signal }) {
   async function fetchOutput(k_path, k_accept) {
     const k_ctx = context();
-    const k_response = await fetch(k_path, { signal, headers: {
+    const k_get = () => fetch(k_path, { signal, headers: {
       Accept: k_accept, 'X-Portal-Token': portalToken(), 'X-Vercon-Unit': k_ctx.unit,
       'X-Vercon-Subunit': String(k_ctx.subunit ?? ''), 'X-Vercon-Gestiune': String(k_ctx.gestiune ?? ''),
     } });
+    let k_response = await k_get();
+    // slice VC04-08: a read, so it is repeated once after the reconnect dialog, with the new token
+    if (k_response.status === 401 && await waitForReconnect(401)) k_response = await k_get();
     if (!k_response.ok) {
       const k_body = await k_response.json().catch(() => ({}));
       throw new Error(k_body.error || `Eroare HTTP ${k_response.status}`);

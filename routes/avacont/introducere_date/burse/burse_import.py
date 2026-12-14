@@ -106,7 +106,8 @@ def _nr_crt(valoare):
 
 
 def _luna(cursor, sid, an, luna):
-    cursor.execute("SELECT IdLuna FROM Burse_Luni WHERE IdSubunitate = %s AND An = %s AND Luna = %s ORDER BY IdLuna LIMIT 1", (sid, an, luna))
+    cursor.execute("SELECT IdLuna FROM Burse_Luni WHERE IdSubunitate = %s AND An = %s AND Luna = %s ORDER BY IdLuna LIMIT 1 FOR UPDATE",
+                   (sid, an, luna))   # BRS0-02: the takeover of a statement writes into the same month
     existenta = cursor.fetchone()
     if existenta is not None:
         return existenta["IdLuna"], False
@@ -141,6 +142,25 @@ def _banca(cursor, sid, foaie, nume):
     return banca["IdBanca"], banca["Banca"]
 
 
+def _refuza_dublurile_din_stat(cursor, id_luna, randuri, de_sarit, foi):
+    """BRS0-02: a child taken over from a scholarship statement is not added again from a file with another amount."""
+    cursor.execute("SELECT COUNT(*) AS N FROM information_schema.TABLES WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'BurseStat_Randuri'")
+    if not cursor.fetchone()["N"]:
+        return
+    cursor.execute("SELECT c.CNP, c.NumeCopil FROM Burse_Copii c JOIN BurseStat_Randuri r ON r.IdBursa = c.IdBursa WHERE c.IdLuna = %s", (id_luna,))
+    preluati = {(r["CNP"], reguli.nume_normal(r["NumeCopil"])) for r in cursor.fetchall()}
+    erori = []
+    for index, r in randuri:
+        if de_sarit.get(r["amprenta"], 0) > 0:
+            de_sarit[r["amprenta"]] -= 1
+            continue
+        if (r["cnp"], reguli.nume_normal(r["copil"])) in preluati:
+            foaie = _text(foi[index].get("foaie")) or ("foaia %d" % (index + 1))
+            _eroare(erori, foaie, r["rand"], "Copil", r["copil"], "Are deja în lună o bursă preluată din statul de burse, cu altă sumă sau alt tip.")
+    if erori:
+        raise ImportEroare("Importul nu s-a făcut: %d rânduri dublează burse preluate din statul de burse." % len(erori), erori=erori)
+
+
 def importa(cursor, cerere):
     """Checks the rows, then writes them in the caller's transaction. Returns the answer of the route."""
     randuri, zero = verifica(cerere)
@@ -150,6 +170,7 @@ def importa(cursor, cerere):
     in_luna = Counter({r["AmprentaRand"]: r["N"] for r in cursor.fetchall()})
     in_fisier = Counter(r["amprenta"] for _, r in randuri)
     de_sarit = Counter({a: min(in_luna[a], n) for a, n in in_fisier.items()})   # the first rows of a fingerprint are the ones already there
+    _refuza_dublurile_din_stat(cursor, id_luna, randuri, dict(de_sarit), cerere["foi"])
     rezultat = []
     for index, foaie in enumerate(cerere["foi"]):
         nume = _text(foaie.get("foaie")) or ("foaia %d" % (index + 1))

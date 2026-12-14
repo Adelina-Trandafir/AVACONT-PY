@@ -65,3 +65,5 @@ from .introducere_date.burse import burse  # noqa: E402,F401
 #   burse_salvare.py -> POST /api/avacont/burse/salveaza | elimina  (slices AV20-09, AV20-10; the writing is in operatii/NoteC_burse*.py)
 from .introducere_date.burse import burse_salvare  # noqa: E402,F401
 from .introducere_date.transport_cadre import routes as transport_cadre  # noqa: E402,F401
+# introducere_date/burse_stat/  (slices BRS0; the monthly scholarship statement, sql/AVACONT/IntroducereDate/StatBurse/)
+from .introducere_date.burse_stat import routes as burse_stat  # noqa: E402,F401

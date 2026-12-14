@@ -8,6 +8,8 @@ import { state, reset } from './state.js';
 import { mountGrids } from './grids.js';
 import { actions } from './actions.js';
 import { startSessionTimer } from '../adechit/session.js';
+import { configureSessionReconnect, sessionLost } from '../utils/session-reconnect.js';
+import { beginSessionExit } from '../utils/session-exit.js';
 import { mountSplitter } from './splitter.js';
 import { mountHeader } from './header.js';
 import { contextUrl, initialContext, rememberContext } from '../vercon/context-link.js';
@@ -18,6 +20,29 @@ const api = makeApi(lifetime.signal, () => lock);
 lock = createLock({ api, signal: lifetime.signal, getUnit: () => state.unit,
   onLost: message => { say(message, 'error'); enable(); } });
 installLayouts();
+// slice VC04-08: an expired session opens ONE reconnect dialog over the page; the Excel rows and the assignments stay where they are.
+let accountEmail = '';
+configureSessionReconnect({
+  identity: () => ({ email: accountEmail, unit: state.unit }),
+  verify: async token => {
+    const selection = state.selection;
+    if (!selection?.subunit) return null;
+    try {
+      const params = new URLSearchParams(Object.entries({ subunit: selection.subunit, gestiune: selection.gestiune, year: selection.year })
+        .filter(([, value]) => value != null && value !== '').map(([key, value]) => [key, String(value)]));
+      const response = await fetch(`/api/vercon/context?${params}`, { cache: 'no-store',
+        headers: { Accept: 'application/json', 'X-Portal-Token': token, 'X-Vercon-Unit': state.unit } });
+      const body = await response.json().catch(() => ({}));
+      if (!response.ok) return body.error || 'Accesul la contextul de lucru nu a putut fi verificat.';
+      if (String(body.selection?.subunit) !== String(selection.subunit) || String(body.selection?.gestiune) !== String(selection.gestiune)) {
+        return 'Contul nu mai are acces la subunitatea sau gestiunea în care lucrați.';
+      }
+      return null;
+    } catch (error) { console.error('[inventar] reconnect check failed', error); return 'Contextul de lucru nu a putut fi verificat. Reîncercați.'; }
+  },
+  giveUp: () => { sessionEnding = true; void fetch('/api/portal/logout', { method: 'POST', keepalive: true, headers: { 'X-Portal-Token': portalToken() } })
+    .catch(error => console.error('[inventar] logout call failed', error)); beginSessionExit(); login(); },
+});
 const inputs = { file: input('vi-file-name', { type: 'text', readOnly: true, placeholder: 'Niciun fișier ales', ariaLabel: 'Fișierul Excel' }),
   quantity: input('vi-quantity', { type: 'decimal', required: true, min: 0, ariaLabel: 'Cantitate asociată' }),
   excelPrice: input('vi-excel-price', { type: 'money', readOnly: true, ariaLabel: 'Preț Excel' }),
@@ -161,8 +186,9 @@ window.addEventListener('pagehide', () => {
 void run(async () => {
   if (!portalToken()) { login(); return; }
   const me = await api('/api/portal/me');
-  timer = startSessionTimer({ token: portalToken, host: $('vc-session-timer'), onExpired: login });
+  timer = startSessionTimer({ token: portalToken, host: $('vc-session-timer'), onExpired: login, recover: sessionLost });
   header.identity(me);
+  accountEmail = me.email || '';
   state.unit = me.db_name;
   if (!state.unit) { login(); return; }
   await context(initialContext(state.unit));

@@ -2,6 +2,7 @@
 // never mouse movement) renew it; polling only reads it.
 import { messageBox } from '../utils/confirm-box.js';
 import { beginSessionExit } from '../utils/session-exit.js';
+import { SESSION_LOST, SESSION_RESUMED } from '../utils/session-reconnect.js';
 
 const RESYNC_MS = 60 * 1000;
 // Scrolling (wheel, scroll, touch-drag) is deliberately not activity: only someone who scrolls and does nothing else is logged out.
@@ -19,32 +20,53 @@ async function readSession(token, signal, renew = false) {
 }
 
 // Injectable thresholds/checkSession are used only by the isolated local demo.
+// recover (slice VC04-08): when given, an expired session does NOT end the page: the timer pauses (no polling, no listeners, no
+// notice), recover() reconnects the operator, and ONE fresh run starts when the page announces SESSION_RESUMED.
+// Without it the old terminal exit stays.
 export function startSessionTimer({ token, onExpired, host, warningSeconds = 15 * 60, criticalSeconds = 5 * 60,
-  showFromSeconds = warningSeconds, checkSession, renewSession }) {
+  showFromSeconds = warningSeconds, checkSession, renewSession, recover }) {
   const check = checkSession || (signal => readSession(token, signal));
   // A demo supplying its own clock stays isolated from authenticated session routes.
   const renew = renewSession || checkSession || (signal => readSession(token, signal, true));
-  let deadline = 0, stopped = false, left = false, syncing = false, warned = 0, notice = null, noticeLevel = 0;
-  let total = 0, lastSent = 0, sending = false;
-  const abort = new AbortController(), header = host?.closest('header');
-  let tick, sync;
+  let deadline = 0, stopped = false, paused = true, left = false, syncing = false, warned = 0, notice = null, noticeLevel = 0;
+  let total = 0, lastSent = 0, sending = false, run = 0;
+  let abort = new AbortController(), tick, sync;
+  const header = host?.closest('header');
   const closeNotice = () => { notice?.close(); notice = null; };
-  const stop = () => {
-    if (stopped) return;
-    stopped = true; abort.abort(); clearInterval(tick); clearInterval(sync);
+  // Stops the polling, the clock and the activity listeners of the current run; the page-level listeners stay.
+  const pause = () => {
+    if (paused) return;
+    paused = true; abort.abort(); clearInterval(tick); clearInterval(sync);
     document.removeEventListener('visibilitychange', wake);
     ACTIVITY_EVENTS.forEach(name => document.removeEventListener(name, active, true));
+    closeNotice(); header?.classList.remove('is-session-ending');
+    if (host) host.hidden = true;
+  };
+  const stop = () => {
+    if (stopped) return;
+    stopped = true; pause();
     window.removeEventListener('pagehide', stop);
     window.removeEventListener('app:session-expired', stop);
-    closeNotice(); header?.classList.remove('is-session-ending');
+    window.removeEventListener(SESSION_LOST, pause);
+    window.removeEventListener(SESSION_RESUMED, begin);
   };
   const leave = () => {
-    if (left || stopped) return;
+    if (left || stopped || paused) return;
+    if (recover) {
+      pause();   // the dialog's own SESSION_LOST finds the timer already quiet
+      void Promise.resolve(recover()).then(back => { if (!back && !stopped && !left) { left = true; stop(); beginSessionExit(); onExpired(); } })
+        .catch(error => console.error('[session] Reconectarea a eșuat', error));
+      return;
+    }
     left = true; stop(); beginSessionExit(); onExpired();
   };
-  const noticeText = seconds => noticeLevel === 2
-    ? `Deconectare automată în ${clock(seconds)}.\nSalvați acum și încheiați lucrul. La expirare toate ferestrele și formularele se închid fără confirmare. Modificările nesalvate se pierd.`
-    : `Mai sunt ${Math.ceil(seconds / 60)} minute până la deconectare (${clock(seconds)}).\nApropiați-vă de încheierea lucrării și salvați modificările. Sesiunea se va închide automat la expirarea timpului.`;
+  const noticeText = seconds => recover
+    ? (noticeLevel === 2
+      ? `Deconectare automată în ${clock(seconds)}.\nSalvați acum și încheiați lucrul. La expirare vi se cere să vă autentificați din nou; formularele și datele introduse rămân în pagină, dar nu se pot salva până la reconectare.`
+      : `Mai sunt ${Math.ceil(seconds / 60)} minute până la deconectare (${clock(seconds)}).\nApropiați-vă de încheierea lucrării și salvați modificările. La expirare vi se va cere să vă autentificați din nou, fără să pierdeți datele din pagină.`)
+    : (noticeLevel === 2
+      ? `Deconectare automată în ${clock(seconds)}.\nSalvați acum și încheiați lucrul. La expirare toate ferestrele și formularele se închid fără confirmare. Modificările nesalvate se pierd.`
+      : `Mai sunt ${Math.ceil(seconds / 60)} minute până la deconectare (${clock(seconds)}).\nApropiați-vă de încheierea lucrării și salvați modificările. Sesiunea se va închide automat la expirarea timpului.`);
   const show = seconds => {
     if (host) {
       host.hidden = seconds > showFromSeconds;
@@ -66,19 +88,19 @@ export function startSessionTimer({ token, onExpired, host, warningSeconds = 15 
     notice?.setText(noticeText(seconds));
   };
   const runTick = () => {
-    if (!deadline || stopped) return;
+    if (!deadline || stopped || paused) return;
     const seconds = Math.max(0, Math.ceil((deadline - Date.now()) / 1000));
     // Another page sharing the token may have renewed it since the last poll.
     if (seconds === 0) { void resync(); return; }
     show(seconds);
   };
   const resync = async (initial = false) => {
-    if (stopped || syncing) return;
+    if (stopped || paused || syncing) return;
     syncing = true;
-    const started = Date.now();
+    const mine = run, started = Date.now();
     try {
       const data = await (initial ? renew : check)(abort.signal);
-      if (stopped) return;
+      if (stopped || paused || mine !== run) return;
       if (data.authenticated === false || Number.isFinite(data.expires_in) && data.expires_in <= 0) { leave(); return; }
       if (Number.isFinite(data.expires_in)) {
         deadline = started + Math.max(0, data.expires_in) * 1000;
@@ -86,37 +108,46 @@ export function startSessionTimer({ token, onExpired, host, warningSeconds = 15 
       }
       runTick();
     } catch (error) {
-      if (error.name !== 'AbortError') {
+      if (error.name !== 'AbortError' && mine === run) {
         console.error('[session] Timpul sesiunii nu a putut fi citit', error);
         if (deadline && deadline <= Date.now()) leave();
       }
     }
-    finally { syncing = false; }
+    finally { if (mine === run) syncing = false; }
   };
   // Activity: the count starts over at once on the page; the server is told at most every ACTIVITY_SEND_MS.
   function active(event) {
     if (event.type === 'pointerdown' && event.pointerType === 'touch') return;   // a finger down may be the start of a scroll; the tap's own click counts
-    if (stopped || !deadline || !total) return;
+    if (stopped || paused || !deadline || !total) return;
     const now = Date.now();
     if (deadline <= now) return;   // already over: only the server may say whether it really is
     deadline = now + total * 1000;
     runTick();
     if (sending || now - lastSent < ACTIVITY_SEND_MS) return;
     sending = true; lastSent = now;
+    const mine = run;
     renew(abort.signal)
       .then(data => {
-        if (stopped) return;
+        if (stopped || paused || mine !== run) return;
         if (data.authenticated === false || Number.isFinite(data.expires_in) && data.expires_in <= 0) leave();
       })
       .catch(error => { if (error.name !== 'AbortError') console.error('[session] Activitatea nu a putut fi trimisă', error); })
-      .finally(() => { sending = false; });
+      .finally(() => { if (mine === run) sending = false; });
   }
-  function wake() { if (!document.hidden) { runTick(); if (!stopped) void resync(); } }
-  tick = setInterval(runTick, 1000); sync = setInterval(resync, RESYNC_MS);
-  document.addEventListener('visibilitychange', wake);
-  ACTIVITY_EVENTS.forEach(name => document.addEventListener(name, active, { capture: true, passive: true }));
+  function wake() { if (!document.hidden) { runTick(); if (!stopped && !paused) void resync(); } }
+  // One run = one clock, one poll, one set of activity listeners. A new run forgets the old one completely.
+  function begin() {
+    if (stopped || !paused) return;
+    paused = false; run += 1; abort = new AbortController();
+    deadline = 0; total = 0; lastSent = 0; sending = false; syncing = false; warned = 0; noticeLevel = 0; left = false;
+    tick = setInterval(runTick, 1000); sync = setInterval(resync, RESYNC_MS);
+    document.addEventListener('visibilitychange', wake);
+    ACTIVITY_EVENTS.forEach(name => document.addEventListener(name, active, { capture: true, passive: true }));
+    void resync(true);
+  }
   window.addEventListener('pagehide', stop, { once: true });
   window.addEventListener('app:session-expired', stop, { once: true });
-  void resync(true);
+  if (recover) { window.addEventListener(SESSION_LOST, pause); window.addEventListener(SESSION_RESUMED, begin); }
+  begin();
   return stop;
 }

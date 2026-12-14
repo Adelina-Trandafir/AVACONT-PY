@@ -11,8 +11,10 @@ session's database, the yearly budget of one classification and its corrections.
                  "subunitati_copil": { "02A": {"parinte": "...", "copii": ["..."]} } }     (slice AV01-11: sources that have child subunits)
 
     GET  /api/forexe/nomenclatoare/clasificatii/<id_clsf>/buget?an=2026
-        -> 200 { "budgets": [ {"id", "data_inceput", "trim1".."trim4"}, ... ],
-                 "corrections": [ {"id", "document", "data", "trim1".."trim4"}, ... ] }
+        -> 200 { "budgets": [ {"id", "data_inceput", "trim1".."trim4", "sursa"}, ... ],
+                 "corrections": [ {"id", "document", "data", "trim1".."trim4", "sursa"}, ... ] }
+           "sursa" (slice AV25-06): 1 = typed by hand, 2 = taken from finantare.org, 3 = taken, then changed by hand. A save never
+           sends it: a new row is 1, a changed amount on a row that was 2 makes it 3 (decided here, in the UPDATE).
 
     GET  /api/forexe/nomenclatoare/clasificatii/sumar-buget?an=2026
         -> 200 { "items": [ { "id_clsf", "activ": true when some quarter of some budget version or
@@ -116,18 +118,19 @@ _SQL_ONE = (
     "  FROM Clasificatii WHERE IDClsf = %s"
 )
 _SQL_BUDGETS = (
-    "SELECT IdBuget, DataInceput, Trim1, Trim2, Trim3, Trim4 FROM Clasificatii_Buget "
+    "SELECT IdBuget, DataInceput, Trim1, Trim2, Trim3, Trim4, SursaValori FROM Clasificatii_Buget "
     " WHERE IdClsf = %s AND An = %s ORDER BY DataInceput, IdBuget"
 )
 _SQL_CORRECTIONS = (
-    "SELECT ID, Document, Data, Trim1, Trim2, Trim3, Trim4 "
+    "SELECT ID, Document, Data, Trim1, Trim2, Trim3, Trim4, SursaValori "
     "  FROM Clasificatii_Rectificari "
     " WHERE IdClsf = %s AND YEAR(Data) = %s "
     " ORDER BY Data, Document, ID"
 )
 _SQL_BUDGET_UPDATE = (
     "UPDATE Clasificatii_Buget "
-    "   SET DataInceput = %s, Trim1 = %s, Trim2 = %s, Trim3 = %s, Trim4 = %s "
+    "   SET SursaValori = IF(SursaValori = 2 AND NOT (Trim1 <=> %s AND Trim2 <=> %s AND Trim3 <=> %s AND Trim4 <=> %s), 3, SursaValori), "
+    "       DataInceput = %s, Trim1 = %s, Trim2 = %s, Trim3 = %s, Trim4 = %s "
     " WHERE IdBuget = %s AND IdClsf = %s AND An = %s"
 )
 _SQL_BUDGET_INSERT = (
@@ -137,7 +140,8 @@ _SQL_BUDGET_INSERT = (
 _SQL_BUDGET_DELETE = "DELETE FROM Clasificatii_Buget WHERE IdBuget = %s AND IdClsf = %s"
 _SQL_CORRECTION_UPDATE = (
     "UPDATE Clasificatii_Rectificari "
-    "   SET Document = %s, Data = %s, Trim1 = %s, Trim2 = %s, Trim3 = %s, Trim4 = %s "
+    "   SET SursaValori = IF(SursaValori = 2 AND NOT (Trim1 <=> %s AND Trim2 <=> %s AND Trim3 <=> %s AND Trim4 <=> %s), 3, SursaValori), "
+    "       Document = %s, Data = %s, Trim1 = %s, Trim2 = %s, Trim3 = %s, Trim4 = %s "
     " WHERE ID = %s AND IdClsf = %s"
 )
 _SQL_CORRECTION_INSERT = (
@@ -173,6 +177,12 @@ def _text(value) -> str:
 
 def _number(value):
     return None if value is None else float(value)
+
+
+def _sursa(value) -> int:
+    """Slice AV25-06: where the values of a row come from: 1 = typed by hand, 2 = taken from finantare.org, 3 = taken from
+    finantare.org and then changed by hand."""
+    return int(value) if value in (1, 2, 3) else 1
 
 
 def _year(raw) -> int:
@@ -255,6 +265,7 @@ def _read_budget(cursor, id_clsf: int, an: int) -> dict:
         "data_inceput": r["DataInceput"].isoformat() if r["DataInceput"] is not None else None,
         "trim1": _number(r["Trim1"]), "trim2": _number(r["Trim2"]),
         "trim3": _number(r["Trim3"]), "trim4": _number(r["Trim4"]),
+        "sursa": _sursa(r["SursaValori"]),
     } for r in cursor.fetchall()]
     cursor.execute(_SQL_CORRECTIONS, (id_clsf, an))
     corrections = [{
@@ -263,6 +274,7 @@ def _read_budget(cursor, id_clsf: int, an: int) -> dict:
         "data": r["Data"].date().isoformat() if r["Data"] is not None else None,
         "trim1": _number(r["Trim1"]), "trim2": _number(r["Trim2"]),
         "trim3": _number(r["Trim3"]), "trim4": _number(r["Trim4"]),
+        "sursa": _sursa(r["SursaValori"]),
     } for r in cursor.fetchall()]
     return {"budgets": budgets, "corrections": corrections}
 
@@ -302,11 +314,11 @@ _SQL_SUMMARY_ACTIVE = (
 # Slice 0126-05: the budget versions and the corrections of EVERY classification for one year, in one answer (two queries), so the
 # window reads them once when it opens and binds a click from memory. Same row shapes as _read_budget.
 _SQL_ALL_BUDGETS = (
-    "SELECT IdClsf, IdBuget, DataInceput, Trim1, Trim2, Trim3, Trim4 FROM Clasificatii_Buget "
+    "SELECT IdClsf, IdBuget, DataInceput, Trim1, Trim2, Trim3, Trim4, SursaValori FROM Clasificatii_Buget "
     " WHERE An = %s ORDER BY IdClsf, DataInceput, IdBuget"
 )
 _SQL_ALL_CORRECTIONS = (
-    "SELECT IdClsf, ID, Document, Data, Trim1, Trim2, Trim3, Trim4 "
+    "SELECT IdClsf, ID, Document, Data, Trim1, Trim2, Trim3, Trim4, SursaValori "
     "  FROM Clasificatii_Rectificari "
     " WHERE YEAR(Data) = %s "
     " ORDER BY IdClsf, Data, Document, ID"
@@ -324,6 +336,7 @@ def _read_all_budgets(cursor, an: int) -> list:
             "data_inceput": r["DataInceput"].isoformat() if r["DataInceput"] is not None else None,
             "trim1": _number(r["Trim1"]), "trim2": _number(r["Trim2"]),
             "trim3": _number(r["Trim3"]), "trim4": _number(r["Trim4"]),
+            "sursa": _sursa(r["SursaValori"]),
         })
     cursor.execute(_SQL_ALL_CORRECTIONS, (an,))
     for r in cursor.fetchall():
@@ -334,6 +347,7 @@ def _read_all_budgets(cursor, an: int) -> list:
             "data": r["Data"].date().isoformat() if r["Data"] is not None else None,
             "trim1": _number(r["Trim1"]), "trim2": _number(r["Trim2"]),
             "trim3": _number(r["Trim3"]), "trim4": _number(r["Trim4"]),
+            "sursa": _sursa(r["SursaValori"]),
         })
     return [by_id[k] for k in sorted(by_id)]
 
@@ -542,7 +556,7 @@ def _save_budgets(cursor, clsf: dict, an: int, body: dict):
         amounts = [_amount(row, q, where) for q in _QUARTERS]
         row_id = row.get("id")
         if row_id:
-            cursor.execute(_SQL_BUDGET_UPDATE, (start, *amounts, int(row_id), id_clsf, an))
+            cursor.execute(_SQL_BUDGET_UPDATE, (*amounts, start, *amounts, int(row_id), id_clsf, an))
         else:
             cursor.execute(_SQL_BUDGET_INSERT, (
                 id_clsf, int(clsf["IdUnitate"]), an, start, *amounts))
@@ -579,7 +593,7 @@ def _save_budget(cursor, clsf: dict, an: int, body: dict):
         amounts = [_amount(row, q, where) for q in _QUARTERS]
         row_id = row.get("id")
         if row_id:
-            cursor.execute(_SQL_CORRECTION_UPDATE, (document, day, *amounts, int(row_id), id_clsf))
+            cursor.execute(_SQL_CORRECTION_UPDATE, (*amounts, document, day, *amounts, int(row_id), id_clsf))
         else:
             cursor.execute(_SQL_CORRECTION_INSERT, (
                 id_clsf, clsf["Capitol"], clsf["Subcapitol"], clsf["Articol"], clsf["Alineat"],

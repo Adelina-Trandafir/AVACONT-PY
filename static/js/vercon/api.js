@@ -1,6 +1,7 @@
 // slice VC01-02/03: the one fetch wrapper of the VERCON page. Adds the portal token, the unit and a request id
 // (echoed by the server in logs and shown in the error box) and aborts on cleanup.
 import { beginSessionExit } from '../utils/session-exit.js';
+import { isSessionReconnectConfigured, sessionLost, SESSION_RESUMED_REASON, RESUMED_MESSAGE, waitForReconnect } from '../utils/session-reconnect.js';
 const PORTAL_TOKEN_KEY = 'kbot-portal-token';
 
 export function portalToken() {
@@ -31,14 +32,25 @@ export function anySignal(k_signals) {
   return k_controller.signal;
 }
 
+// slice VC04-08: a 401 on a work request opens the ONE reconnect dialog and waits for it. A read (GET) is then repeated once with the
+// new token; anything else is NOT sent again: the operator repeats it by hand, after looking at what is on screen.
+export { SESSION_RESUMED_REASON, RESUMED_MESSAGE, waitForReconnect };
+
 export function createApi({ getUnit, signal, extraHeaders = () => ({}) }) {
-  return async function api(k_path, k_options = {}) {
+  return async function api(k_path, k_options = {}, k_retried = false) {
     const k_id = requestId();
     const k_headers = { Accept: 'application/json', 'X-Portal-Token': portalToken(), 'X-Request-Id': k_id, ...(getUnit() ? { 'X-Vercon-Unit': getUnit() } : {}), ...extraHeaders(), ...(k_options.headers || {}) };
     const k_signal = signal && k_options.signal ? anySignal([signal, k_options.signal]) : k_options.signal || signal;
     const k_response = await fetch(k_path, { ...k_options, headers: k_headers, signal: k_signal });
     const k_binary = k_options.responseType === 'arrayBuffer';
     const k_result = k_response.ok && k_binary ? null : await k_response.json().catch(() => ({}));
+    if (k_response.status === 401 && isSessionReconnectConfigured()) {
+      const k_back = await sessionLost();
+      if (k_back && !k_retried && (!k_options.method || k_options.method === 'GET') && !k_options.body) return api(k_path, k_options, true);
+      throw k_back
+        ? Object.assign(new Error(RESUMED_MESSAGE), { reason: SESSION_RESUMED_REASON, status: 401, requestId: k_id })
+        : Object.assign(new DOMException(k_result?.error || 'Autentificați-vă.', 'AbortError'), { status: 401, reason: k_result?.reason, requestId: k_id });
+    }
     if (k_response.status === 401 || k_result?.reason === 'UNITATE_NEDESCHISA') {
       toPortal(k_response.status === 401);
       // Navigation has begun; callers must stop without painting another operation error.

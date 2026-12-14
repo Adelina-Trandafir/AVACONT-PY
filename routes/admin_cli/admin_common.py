@@ -1,6 +1,8 @@
 """Shared SQL plumbing for the private KBotAdmin CLI. No schema changes."""
 import logging
+import os
 import re
+import sys
 import time
 from datetime import datetime
 
@@ -19,6 +21,34 @@ _RX_DB = re.compile(r"^[A-Za-z0-9_]{1,64}$")
 
 class AdminError(Exception):
     """A refusal the operator can read."""
+
+
+# ---------------------------------------------------------------------------
+# Output (SLICE-ME07-03)
+# ---------------------------------------------------------------------------
+_link_lost = False
+
+
+def write_out(data):
+    """Writes bytes to stdout; a reader that is gone never stops the command.
+
+    When the SSH link to KBotAdmin drops, the next write fails with a broken pipe. The command must still finish its
+    work, so stdout and stderr are pointed at the null device, everything after is discarded, and the loss is kept for
+    the operation journal (link_lost_note)."""
+    global _link_lost
+    try:
+        sys.stdout.buffer.write(data)
+        sys.stdout.buffer.flush()
+    except OSError:
+        _link_lost = True
+        null = os.open(os.devnull, os.O_WRONLY)
+        for stream in (sys.stdout, sys.stderr):
+            os.dup2(null, stream.fileno())
+
+
+def link_lost_note():
+    """The text for JRN_Operations.ErrorText when the answer could not be delivered, else None."""
+    return "Legatura cu KBotAdmin s-a rupt; comanda a rulat pana la capat." if _link_lost else None
 
 
 # ---------------------------------------------------------------------------

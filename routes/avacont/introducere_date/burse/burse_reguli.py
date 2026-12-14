@@ -42,6 +42,11 @@ def amprenta(cnp, copil, iban, suma, explicatie):
     return hashlib.sha256(text.encode("utf-8")).hexdigest()
 
 
+def nume_normal(value):
+    """A name for comparison: the text the fingerprint uses, with hyphens as spaces."""
+    return _words(str(value or "").replace("-", " "))
+
+
 def curata_iban(value):
     """The IBAN as it is saved: trimmed, no space inside (some write a space after RO), upper case."""
     return _compact(value)

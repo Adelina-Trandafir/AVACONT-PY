@@ -7,6 +7,7 @@ import { bindMenuZoom } from "../components/menu/menu-zoom.js";
 import "../components/tooltip/tooltip-titles.js";
 import { startSessionTimer } from "../adechit/session.js";
 import { beginSessionExit } from "../utils/session-exit.js";
+import { configureSessionReconnect, sessionLost } from "../utils/session-reconnect.js";
 import { Combobox } from "../components/combobox/combobox.js";
 import { confirmBox } from "../utils/confirm-box.js";
 import { notify, messageHistory } from "./messages.js";
@@ -38,6 +39,7 @@ const lifetime = new AbortController(); // everything below is bound to this sig
 const IS_PREVIEW = document.documentElement.dataset.vcPreview === "true";
 const state = {
   unit: null,
+  email: "",
   ctx: null,
   seq: 0,
   form: null,
@@ -63,6 +65,36 @@ lock = createLock({
   onLost: (k_message) => {
     notify(`${k_message} Datele dvs. au rămas în formular, dar nu mai pot fi salvate fără o nouă ocupare.`, "error");
   },
+  onBlocked: (k_message) => notify(k_message, "error"),
+  onRegained: () => notify("Gestiunea a fost ocupată din nou. Puteți salva.", "info"),
+});
+// slice VC04-08: an expired session opens ONE reconnect dialog over the page; the form and its data stay mounted.
+configureSessionReconnect({
+  identity: () => ({ email: state.email, unit: state.unit }),
+  // the same subunit and gestiune must still be open to this account, or the page stays locked
+  verify: async (k_token) => {
+    const k_sel = state.ctx?.selection;
+    if (!k_sel) return null;
+    try {
+      const k_response = await fetch(
+        `/api/vercon/context?${query({ subunit: k_sel.subunit, gestiune: k_sel.gestiune, year: k_sel.year })}`,
+        {
+          headers: { Accept: "application/json", "X-Portal-Token": k_token, "X-Vercon-Unit": state.unit },
+          cache: "no-store",
+        },
+      );
+      const k_body = await k_response.json().catch(() => ({}));
+      if (!k_response.ok) return k_body.error || "Accesul la contextul de lucru nu a putut fi verificat.";
+      const k_now = k_body.selection || {};
+      if (String(k_now.subunit) !== String(k_sel.subunit) || String(k_now.gestiune) !== String(k_sel.gestiune))
+        return "Contul nu mai are acces la subunitatea sau gestiunea în care lucrați.";
+      return null;
+    } catch (k_error) {
+      console.error("[vercon] reconnect check failed", k_error);
+      return "Contextul de lucru nu a putut fi verificat. Reîncercați.";
+    }
+  },
+  giveUp: () => logoutNow(),
 });
 const combos = {};
 const pageUi = scope();
@@ -619,6 +651,7 @@ async function start() {
       return;
     }
     state.unit = k_who.db_name;
+    state.email = k_who.email || "";
     $("vc-subunit-combo").title = `Unitate: ${k_who.db_name}`;
     $("vc-context").textContent = k_who.email || "";
     await loadContext(initialContext(state.unit));
@@ -698,7 +731,12 @@ function bind() {
     signal: lifetime.signal,
   });
   const stopTimer = portalToken()
-    ? startSessionTimer({ token: portalToken, host: $("vc-session-timer"), onExpired: logoutNow })
+    ? startSessionTimer({
+        token: portalToken,
+        host: $("vc-session-timer"),
+        onExpired: logoutNow,
+        recover: sessionLost,
+      })
     : null;
   // Native tab-exit prompts are intentionally absent; in-app navigation uses confirmBox.
   addEventListener(

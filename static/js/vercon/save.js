@@ -7,7 +7,7 @@
 // that key), so a retry cannot create the document twice. A second call during a save returns the same promise
 // (double Enter does not save twice). A response is used only if the context version is still the one it was
 // started in.
-import { portalToken } from './api.js';
+import { portalToken, waitForReconnect } from './api.js';
 
 const newKey = () => globalThis.crypto?.randomUUID?.() || `${Date.now()}-${Math.random().toString(16).slice(2)}`;
 
@@ -36,7 +36,13 @@ export function createSaver({ endpoint, getUnit, getVersion, getLock = () => nul
     const k_body = await k_response.json().catch(() => ({}));
     if (k_response.ok) { k_pending = null; return { outcome: 'saved', requestKey: k_key, revision: k_body.revision, replayed: Boolean(k_body.replayed) }; }
     if (k_response.status === 409 && k_body.reason === 'CONFLICT') { k_pending = null; return { outcome: 'conflict', requestKey: k_key, revision: k_body.revision, message: k_body.error }; }
-    if (k_response.status === 401) { return { outcome: 'expired', requestKey: k_key, message: 'Sesiunea a expirat. Datele editate raman in pagina.' }; }
+    if (k_response.status === 401) {
+      // slice VC04-08: the session check comes before anything is written, so nothing was applied. The reconnect dialog covers the page
+      // (the edited data stays where it is); after it, the operator presses Save again. An earlier UNKNOWN save keeps its key.
+      const k_back = await waitForReconnect(401);
+      return { outcome: 'expired', requestKey: k_key, resumed: k_back,
+        message: k_back ? 'Sesiunea a fost reluată. Salvarea nu a fost trimisă; apăsați din nou Salvează.' : 'Sesiunea a expirat. Datele editate rămân în pagină.' };
+    }
     if (k_response.status >= 500 || k_response.status === 504) {
       k_pending = { key: k_key, version: k_version };
       return { outcome: 'unknown', requestKey: k_key, message: k_body.error || 'Raspuns nesigur de la server.' };
@@ -55,7 +61,9 @@ export function createSaver({ endpoint, getUnit, getVersion, getLock = () => nul
     // Ask the server whether the key of the unknown save was applied. Clears the unknown state only on a clear answer.
     async reconcile() {
       if (!k_pending) return { outcome: 'none' };
-      const k_response = await fetch(`${endpoint}/${encodeURIComponent(k_pending.key)}`, { signal, headers: k_headers() });
+      let k_response = await fetch(`${endpoint}/${encodeURIComponent(k_pending.key)}`, { signal, headers: k_headers() });
+      // a read: safe to repeat once after the reconnect, with the new token
+      if (k_response.status === 401 && await waitForReconnect(401)) k_response = await fetch(`${endpoint}/${encodeURIComponent(k_pending.key)}`, { signal, headers: k_headers() });
       const k_body = await k_response.json().catch(() => ({}));
       if (!k_response.ok) return { outcome: 'unknown', message: k_body.error || 'Nu s-a putut verifica.' };
       const k_key = k_pending.key;

@@ -1,9 +1,8 @@
 """Validarea datelor și a sumelor de navetă la salvare, HG 569/2015 art. 7 (SLICE-SC01-05)."""
 
-from calendar import monthrange
 from decimal import Decimal, ROUND_HALF_UP
 
-from . import catalog
+from . import calendar_work, catalog
 from .catalog import NavetaError
 
 
@@ -50,11 +49,16 @@ def presence(p_cursor, p_month, p_rows):
     found = {row["IdOm"]: row for row in p_cursor.fetchall()}
     if len(found) != len(ids):
         raise NavetaError("O persoană din pontaj nu mai există în nomenclator.", 409)
-    days_in_month = monthrange(p_month.year, p_month.month)[1]
+    month_days = calendar_work.month_calendar(p_cursor, p_month)
+    if not month_days["descarcat"]:
+        raise NavetaError(calendar_work.missing_text(p_month.year), 409)
     for person_id, row in zip(ids, p_rows):
         name = found[person_id]["Nume"]
+        asked = row.get("zileProgram")
+        if type(asked) is int and asked > month_days["maxim"]:
+            raise NavetaError(f"{name}: zilele din program pot fi cel mult {month_days['maxim']} în această lună.")
         try:
-            working = integer(row, "zileProgram", 1, days_in_month)
+            working = integer(row, "zileProgram", 1, month_days["maxim"])
             active = integer(row, "zilePrezente", 0, working)
             leave = integer(row, "zileConcediu", 0, working)
             suspended = integer(row, "zileSuspendate", 0, working)

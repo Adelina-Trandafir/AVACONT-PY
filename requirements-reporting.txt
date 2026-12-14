@@ -1,3 +1,4 @@
-# Shared PDF/Excel dependencies for all applications.
+# Shared PDF/Excel dependencies for all applications (PyMuPDF: reads the CJ Prahova tariff PDFs, SLICE-SC01-09).
 reportlab>=4,<5
 openpyxl>=3.1,<4
+PyMuPDF>=1.24

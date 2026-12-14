@@ -13,7 +13,7 @@ from utils.database import get_kbot_connection
 from ... import avacont_bp
 from ...common import json_utf8
 from ..operatii import NoteC
-from . import catalog, decont, storage
+from . import calendar_work, catalog, decont, storage, tarife_job
 from .catalog import NavetaError
 
 
@@ -168,6 +168,37 @@ def get_month(p_conn, p_cursor, p_sid):
     return storage.read(p_cursor, p_sid, selected_month())
 
 
+@avacont_bp.get(ROOT + "/calendar")
+@require_session
+@endpoint
+def month_days(p_conn, p_cursor, p_sid):
+    """SLICE-SC01-12: the working days of a month, read again after the holidays were downloaded."""
+    return calendar_work.month_calendar(p_cursor, selected_month())
+
+
+@avacont_bp.get(ROOT + "/zile-libere")
+@require_session
+@endpoint
+def year_days(p_conn, p_cursor, p_sid):
+    """SLICE-SC01-12: the working days and the holidays of every month of a year."""
+    return calendar_work.year_calendar(p_cursor, integer_arg("an", 2000, 9998))
+
+
+@avacont_bp.post(ROOT + "/zile-libere/descarca")
+@require_session
+@endpoint
+def download_holidays(p_conn, p_cursor, p_sid):
+    """SLICE-SC01-12: brings the legal holidays of a year into AVACONT_COMUN."""
+    year = decont.integer(json_body(), "an", 2000, 9998)
+    try:
+        count = calendar_work.download(p_cursor, year)
+        p_conn.commit()
+    except Exception:
+        p_conn.rollback()
+        raise
+    return {"an": year, "numar": count}
+
+
 @avacont_bp.get(ROOT + "/stare")
 @require_session
 @endpoint
@@ -198,3 +229,29 @@ def save_month(p_conn, p_cursor, p_sid):
         p_conn.rollback()
         raise
     return storage.read(p_cursor, p_sid, month)
+
+
+@avacont_bp.post(ROOT + "/nomenclatoare/descarca")
+@require_session
+@endpoint
+def download_catalog(p_conn, p_cursor, p_sid):
+    """SLICE-SC01-09: downloads the tariffs of a month from the CJ Prahova site, unless the month is already published."""
+    body = json_body()
+    year = decont.integer(body, "an", 2000, 9998)
+    month = decont.integer(body, "luna", 1, 12)
+    outcome = tarife_job.start(g.session.db_name, year, month)
+    if outcome == "ocupat":
+        raise NavetaError(tarife_job.BUSY_TEXT, 409)
+    return {"stare": outcome, "an": year, "luna": month}
+
+
+@avacont_bp.get(ROOT + "/nomenclatoare/descarcare")
+@require_session
+@endpoint
+def download_progress(p_conn, p_cursor, p_sid):
+    """SLICE-SC01-09: where the download stands: state, error, and the log lines from ``de`` on."""
+    try:
+        since = max(0, int(request.args.get("de", "0")))
+    except ValueError:
+        since = 0
+    return tarife_job.snapshot(since)

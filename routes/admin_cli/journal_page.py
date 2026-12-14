@@ -27,12 +27,11 @@ Tables: sql/ME07_01_triggere_revizii.sql.
 """
 import hashlib
 import json
-import sys
 
 import mysql.connector
 
 from routes.admin_cli import journal_triggers as jt
-from routes.admin_cli.admin_common import AdminError, _iso, _resolve_db, _rows, _unit_dbs
+from routes.admin_cli.admin_common import AdminError, _iso, _resolve_db, _rows, _unit_dbs, write_out
 from routes.one_time import sql_objects
 from routes.one_time.runner import LEDGER, QueryRefused, prepare
 from routes.schema_sync.schema_common import COMMON_DB, SOURCE_DB, connect
@@ -44,12 +43,12 @@ UNKNOWN = "necunoscut"
 ROWS_MAX = 500
 VALUE_MAX = 2000
 PROGRESS_EVERY = 50
+APPLY_LOCK = "kbot_triggers"           # one «Aplica» / «Scoate» at a time on the whole server (SLICE-ME07-03)
 
 
 def _line(text):
-    """One progress line for KBotAdmin (AdminClient.CallStreamAsync)."""
-    sys.stdout.buffer.write(("LINE\t%s\n" % str(text).replace("\n", " ")).encode("utf-8"))
-    sys.stdout.buffer.flush()
+    """One progress line for KBotAdmin (AdminClient.CallStreamAsync). Never stops the work when the link is gone."""
+    write_out(("LINE\t%s\n" % str(text).replace("\n", " ")).encode("utf-8"))
 
 
 def _split(text):
@@ -229,6 +228,9 @@ def cmd_apply(args):
     removing = args.mode == "remove"
     conn = connect()
     try:
+        # A run whose KBotAdmin lost the link keeps working, so a second one must wait. The lock goes with the connection.
+        if _rows(conn, "SELECT GET_LOCK(%s, 0) AS l", (APPLY_LOCK,))[0]["l"] != 1:
+            raise AdminError("Serverul încă lucrează la triggere (o rulare pornită mai devreme). Încercați peste câteva minute.")
         targets = _targets(conn, args.db)
         latest = None
         if not removing:

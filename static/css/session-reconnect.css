@@ -1,0 +1,12 @@
+/* slice VC04-08: the reconnect dialog (js/utils/session-reconnect.js). The page behind stays mounted; the backdrop covers all of it. */
+.session-reconnect { width: min(440px, calc(92 * var(--application-vw, 1vw))); }
+.session-reconnect::backdrop { background: rgb(0 0 0 / .55); -webkit-backdrop-filter: blur(6px); backdrop-filter: blur(6px); }
+.session-reconnect__text { margin: 0; padding: 16px 20px 8px; text-align: left; font-size: var(--fs-lg); }
+.session-reconnect__field { display: block; padding: 6px 20px; font-weight: 650; }
+.session-reconnect__field label { display: block; }
+.session-reconnect__field input { box-sizing: border-box; display: block; width: 100%; margin-top: 6px; padding: 6px 8px; color: inherit; background: var(--card, #fff); border: 1px solid var(--line, #cdd5e0); border-radius: var(--radius-sm, 6px); font: inherit; font-weight: 400; }
+.session-reconnect__field input:focus { border-color: var(--blue, #309eff); outline: 1px solid var(--blue, #309eff); }
+.session-reconnect__field input:read-only { opacity: .75; }
+.session-reconnect__error { margin: 0; padding: 6px 20px 10px; color: #b42318; text-align: left; }
+.session-reconnect footer { margin-top: 8px; }
+.session-reconnect footer [hidden] { display: none; }

@@ -25,13 +25,14 @@ than TEXT_CAP characters is cut and ends with « ...».
 import base64
 import json
 import math
+import os
 import re
 import time
 from datetime import date, datetime, timedelta
 from decimal import Decimal
 
 from routes.admin_cli.admin_common import AdminError, _resolve_db
-from routes.schema_sync.schema_common import connect
+from routes.schema_sync.schema_common import COMMON_DB, connect
 
 MAX_LIMIT = 5000
 DEFAULT_LIMIT = 2000
@@ -39,9 +40,16 @@ MAX_STATEMENTS = 50          # query-run-many: texts in one call
 MAX_TOTAL_ROWS = 100000      # query-run-many: rows of all the results together; past it the other databases are not read (keeps the answer small enough for SSH)
 TEXT_CAP = 32000
 STATEMENT_SECONDS = 60
+MAX_SCRIPT_STATEMENTS = 500             # a script (query-exec-many, query-check)
+MAX_SCRIPT_BYTES = 2 * 1024 * 1024      # a script sent as a file
+SCRIPT_FOLDER = "/tmp"
+SCRIPT_PREFIX = "kbot-script-"          # KBotAdmin names its uploaded scripts so; no other file is read
 
 _RX_NAME = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
 _RX_START = re.compile(r"^\s*(SELECT|WITH|SHOW|DESCRIBE|DESC|EXPLAIN)\b", re.IGNORECASE)
+# what stands before the first word of a statement: spaces, comments, and the opener of an executable comment
+_RX_LEAD = re.compile(r"^(?:\s+|--(?=\s)[^\n]*|#[^\n]*|/\*(?!M?!).*?\*/|/\*M?!\d*)*", re.DOTALL)
+_RX_REFUSED = re.compile(r"(USE|DROP\s+(?:DATABASE|SCHEMA))\b", re.IGNORECASE)
 _RX_FORBIDDEN = re.compile(r"\bINTO\s+(OUTFILE|DUMPFILE)\b|\bFOR\s+UPDATE\b|\bLOCK\s+IN\s+SHARE\s+MODE\b", re.IGNORECASE)
 
 # mysql.connector FieldType names -> the data_type names KBotAdmin's grid knows (it decides the format and the alignment by them)
@@ -133,6 +141,59 @@ def _literal(value, name):
         out = value.replace("\\", "\\\\").replace("'", "\\'").replace("\0", "\\0").replace("\n", "\\n").replace("\r", "\\r").replace("\x1a", "\\Z")
         return "'" + out + "'"
     raise AdminError("Parametrul «%s» are o valoare neacceptata (doar text, numar, da/nu sau gol)." % name)
+
+
+def _read_db(conn, wanted):
+    """query-run-many / query-check only: AVACONT_COMUN is readable too (SLICE-ME23-07); every other name goes through _resolve_db."""
+    if (wanted or "").casefold() == COMMON_DB.casefold():
+        return [COMMON_DB]
+    return _resolve_db(conn, wanted)
+
+
+def _first_words(sql):
+    """The text of a statement from its first word on."""
+    return sql[_RX_LEAD.match(sql).end():]
+
+
+def _refuse_statement(sql):
+    """What a script may not hold (SLICE-ME23-08): USE and DROP DATABASE / SCHEMA. Everything else runs as typed."""
+    head = _first_words(sql)
+    if not head.strip():
+        raise AdminError("Textul instructiunii este gol.")
+    found = _RX_REFUSED.match(head)
+    if not found:
+        return
+    if found.group(1).upper() == "USE":
+        raise AdminError("USE nu se accepta: bazele se aleg in arbore.")
+    raise AdminError("DROP DATABASE / DROP SCHEMA nu se ruleaza din aceasta pagina.")
+
+
+def _load_script(statements_b64, statements_file):
+    """The statements of a script: from --statements-b64, or from the file KBotAdmin uploaded (--statements-file)."""
+    if bool(statements_b64) == bool(statements_file):
+        raise AdminError("Se cere exact unul: --statements-b64 sau --statements-file.")
+    if statements_file:
+        path = os.path.realpath(statements_file)
+        if os.path.dirname(path) != os.path.realpath(SCRIPT_FOLDER) or not os.path.basename(path).startswith(SCRIPT_PREFIX):
+            raise AdminError("Fisierul scriptului nu este unul trimis de KBotAdmin.")
+        try:
+            if os.path.getsize(path) > MAX_SCRIPT_BYTES:
+                raise AdminError("Scriptul are peste %d octeti." % MAX_SCRIPT_BYTES)
+            with open(path, "r", encoding="utf-8") as handle:
+                raw = handle.read()
+        except (OSError, UnicodeError) as err:
+            raise AdminError("Fisierul scriptului nu poate fi citit: %s" % err)
+    else:
+        raw = _b64_text(statements_b64, "Scriptul")
+    try:
+        statements = json.loads(raw)
+    except ValueError as err:
+        raise AdminError("Scriptul nu poate fi citit: %s" % err)
+    if not isinstance(statements, list) or not statements or not all(isinstance(s, str) for s in statements):
+        raise AdminError("Scriptul trebuie sa fie un sir de texte, cu cel putin unul.")
+    if len(statements) > MAX_SCRIPT_STATEMENTS:
+        raise AdminError("Cel mult %d instructiuni deodata." % MAX_SCRIPT_STATEMENTS)
+    return statements
 
 
 def _load_params(params_b64):
@@ -325,7 +386,7 @@ def cmd_query_run_many(args):
         targets = []                    # (name asked for, database or None, why not)
         for name in names:
             try:
-                found = _resolve_db(conn, name)
+                found = _read_db(conn, name)
                 if name.upper() == "ALL" or len(found) != 1:
                     raise AdminError("Dati bazele pe nume, nu ALL.")
                 targets.append((name, found[0], ""))
@@ -359,19 +420,19 @@ def cmd_query_run_many(args):
 
 def cmd_query_check(args):
     """
-    SLICE-ME23-03: asks the server whether each statement is valid on ONE database, without running it. Every text goes through the same rules as query-run, then
-    PREPARE (parse and resolve tables and columns, nothing executed) and DEALLOCATE PREPARE. The answer is {"db", "count", "diagnostics": [...], "unchecked": [...]}:
+    SLICE-ME23-03: asks the server whether each statement is valid on ONE database, without running it. A read goes through the same rules as query-run, any
+    other statement (SLICE-ME23-08) only through those of a script, then PREPARE (parse and resolve tables and columns, nothing executed) and DEALLOCATE PREPARE. The answer is {"db", "count", "diagnostics": [...], "unchecked": [...]}:
     a diagnostic has statement (from 0), kind (rule / syntax / schema / server), message and errno; "unchecked" lists the statements this server cannot PREPARE
     (errno 1295, e.g. some SHOW forms): they are neither valid nor invalid. The connection is READ ONLY and closed at the end.
     """
     from mysql.connector import Error as DbError
 
-    statements = _load_statements(args.statements_b64)
+    statements = _load_script(args.statements_b64, args.statements_file)
     if (args.db or "").upper() == "ALL":
         raise AdminError("Alegeti o singura baza pentru verificare.")
     conn = connect()
     try:
-        found = _resolve_db(conn, args.db)
+        found = _read_db(conn, args.db)
         if len(found) != 1:
             raise AdminError("Alegeti o singura baza pentru verificare.")
         db = found[0]
@@ -384,7 +445,11 @@ def cmd_query_check(args):
             diagnostics, unchecked = [], []
             for index, sql in enumerate(statements):
                 try:
-                    text = _checked_text(sql, "")
+                    if _RX_START.match(_first_words(sql)) and "/*!" not in sql and "/*M!" not in sql:
+                        text = _checked_text(sql, "")
+                    else:
+                        _refuse_statement(sql)
+                        text = sql
                 except AdminError as err:
                     diagnostics.append({"statement": index, "kind": "rule", "message": str(err), "errno": None})
                     continue
@@ -417,7 +482,8 @@ def cmd_query_check(args):
 def register(sub):
     p = sub.add_parser("query-check")
     p.add_argument("--db", required=True)
-    p.add_argument("--statements-b64", required=True)       # base64 of a JSON array of query texts
+    p.add_argument("--statements-b64", default="")          # base64 of a JSON array of statement texts
+    p.add_argument("--statements-file", default="")         # or the same JSON array in a file KBotAdmin put in /tmp
     p.set_defaults(fn=cmd_query_check)
 
     p = sub.add_parser("query-run")

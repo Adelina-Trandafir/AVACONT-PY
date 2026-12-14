@@ -177,10 +177,10 @@ from . import receptii_observate  # noqa: E402,F401
 # finantare_cont.py = GET/PUT /api/forexe/finantare/cont, POST /api/forexe/finantare/cont/acces: the
 # Finantare.Org account of a unit (e-mail + password encrypted with Fernet), slice ORG0-01.
 from . import finantare_cont  # noqa: E402,F401
-# finantare_buget.py = GET/POST /api/forexe/finantare/bugete: the history of the budget versions of
-# finantare.org, each line linked to the nomenclator only by key, slice ORG0-02. After finantare_cont
-# (it reuses its role check).
-from . import finantare_buget  # noqa: E402,F401
-# finantare_buget_trim.py = GET/POST /api/forexe/finantare/bugete-trim: the same versions WITH THEIR QUARTERS (Excel files), slice AV25-01.
-# After finantare_buget (it reuses its helpers).
+# finantare_buget_trim.py = GET/POST /api/forexe/finantare/bugete-trim: the history of the budget versions of finantare.org WITH THEIR
+# QUARTERS (Excel files), each line linked to the nomenclator only by key, slices ORG0-02 / AV25-01 / AV25-06. After finantare_cont
+# (it reuses its role check). (finantare_buget.py, the XML history, was removed in slice AV25-06.)
 from . import finantare_buget_trim  # noqa: E402,F401
+# clasificatii_preia_finantare.py = POST /api/forexe/nomenclatoare/clasificatii/preia-finantare: the button «Preia» of the window of
+# differences writes the chosen rows into Clasificatii_Buget / Clasificatii_Rectificari with SursaValori = 2 (slice AV25-06).
+from . import clasificatii_preia_finantare  # noqa: E402,F401

@@ -11,6 +11,7 @@ import '../components/tooltip/tooltip-titles.js';
 import { layoutRect, layoutViewport } from '../utils/layout-geometry.js';
 import { startSessionTimer } from './session.js';
 import { beginSessionExit } from '../utils/session-exit.js';
+import { configureSessionReconnect, sessionLost, waitForReconnect, RESUMED_MESSAGE, SESSION_RESUMED_REASON } from '../utils/session-reconnect.js';
 import { bindCatalogs } from './catalogs.js';
 import { bindAnnual } from './annual.js';
 import { bindReports, outputReport, closeReportPreviews } from './reports.js';
@@ -52,7 +53,7 @@ function toPortal(dropToken) {
   window.location.replace('/portal?next=' + encodeURIComponent('/adechit'));
 }
 
-async function api(path, options = {}) {
+async function api(path, options = {}, retried = false) {
   const headers = { Accept: 'application/json', 'X-Ade-Unit': state.unit, 'X-Portal-Token': portalToken(), ...subunitHeader(), ...(options.headers || {}) };
   if (options.body && !(options.body instanceof FormData)) headers['Content-Type'] = 'application/json';   // a FormData sets its own boundary
   if (options.method && options.method !== 'GET') headers['Idempotency-Key'] = options.key || idempotencyKey();
@@ -63,6 +64,11 @@ async function api(path, options = {}) {
     response = await fetch(path, { ...options, headers });
     result = await response.json().catch(() => ({}));
   } finally { if (writing) state.pending -= 1; }
+  // slice VC04-08: the reconnect dialog covers the page; a read is repeated once after it, a write is left for the operator to repeat
+  if (response.status === 401 && await waitForReconnect(401)) {
+    if (!retried && !writing && !(options.body)) return api(path, options, true);
+    throw Object.assign(new Error(RESUMED_MESSAGE), { status: 401, reason: SESSION_RESUMED_REASON });
+  }
   if (response.status === 401 || result.reason === 'UNITATE_NEDESCHISA') { toPortal(response.status === 401); throw new Error(result.error || 'Autentificați-vă.'); }
   if (!response.ok) throw Object.assign(new Error(result.error || `Eroare HTTP ${response.status}`), { status: response.status, reason: result.reason, details: result.details });
   return result;
@@ -627,7 +633,9 @@ async function reloadAfterDocument() {
 }
 
 async function fetchOutput(path, accept) {
-  const response = await fetch(path, { headers: { 'X-Ade-Unit': state.unit, 'X-Portal-Token': portalToken(), ...subunitHeader(), Accept: accept } });
+  const get = () => fetch(path, { headers: { 'X-Ade-Unit': state.unit, 'X-Portal-Token': portalToken(), ...subunitHeader(), Accept: accept } });
+  let response = await get();
+  if (response.status === 401 && await waitForReconnect(401)) response = await get();   // slice VC04-08: a read, repeated once with the new token
   if (!response.ok) {
     const result = await response.json().catch(() => ({}));
     if (response.status === 401 || result.reason === 'UNITATE_NEDESCHISA') toPortal(response.status === 401);
@@ -930,7 +938,7 @@ function bind() {
     ], { label: 'Aplicații', below: $('ade-apps').closest('header') });
   });
   if (document.documentElement.dataset.adePreview !== 'true' && portalToken()) {
-    startSessionTimer({ token: portalToken, host: $('ade-session-timer'), onExpired: logoutNow });
+    startSessionTimer({ token: portalToken, host: $('ade-session-timer'), onExpired: logoutNow, recover: sessionLost });
   }
   const shell = document.querySelector('.ade-shell');
   const reportsToggle = $('ade-reports-toggle');
@@ -1097,6 +1105,7 @@ async function ensureUnit() {
   const k_me = await k_response.json().catch(() => ({}));
   if (k_response.status === 401) { toPortal(true); return false; }
   if (!k_response.ok) throw new Error(k_me.error || `Eroare HTTP ${k_response.status}`);
+  state.email = k_me.email || '';
   if (k_me.db_name) return true;
   const k_units = k_me.units || [];
   if (!k_units.length) { showMessage($('ade-message'), 'Contul nu are nicio unitate.', 'error'); return false; }
@@ -1117,6 +1126,23 @@ async function ensureUnit() {
   showMessage($('ade-message'), 'Alegeți unitatea în care lucrați.', 'info');
   return false;
 }
+
+// slice VC04-08: an expired session opens ONE reconnect dialog over the page; the open form and its data stay mounted.
+configureSessionReconnect({
+  identity: () => ({ email: state.email, unit: state.unit }),
+  // the same subunit must still be open to this account, or the page stays locked
+  verify: async (k_token) => {
+    if (state.subunit == null) return null;
+    try {
+      const k_response = await fetch('/api/adechit/years', { cache: 'no-store',
+        headers: { Accept: 'application/json', 'X-Ade-Unit': state.unit, 'X-Portal-Token': k_token, ...subunitHeader() } });
+      if (k_response.ok) return null;
+      const k_body = await k_response.json().catch(() => ({}));
+      return k_body.error || 'Contul nu mai are acces la subunitatea în care lucrați.';
+    } catch (k_error) { console.error('[ade] reconnect check failed', k_error); return 'Contextul de lucru nu a putut fi verificat. Reîncercați.'; }
+  },
+  giveUp: () => logoutNow(),
+});
 
 async function start() {
   state.unit = new URLSearchParams(location.search).get('unit') || 'preview';
