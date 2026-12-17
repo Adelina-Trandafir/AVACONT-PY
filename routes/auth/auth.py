@@ -47,9 +47,8 @@ Password change (slice 0072) -- two factors, one after the other:
   2. a 6-digit code sent to the operator's e-mail (the user name), kept as a session
      note (routes.auth.session_store) hashed, for _PWD_CODE_TTL seconds, at most
      _PWD_CODE_MAX_ATTEMPTS tries. The change itself is `SET PASSWORD` on the operator's
-     OWN connection, so no privilege of the service account is involved. The legacy
-     server gets the same change best-effort (same accounts on both machines), and the
-     answer says whether it took.
+     OWN connection, so no privilege of the service account is involved. Since slice ME13-03
+     the old (Access) server no longer gets the same change.
 """
 import hashlib
 import hmac
@@ -63,7 +62,7 @@ import mysql.connector
 from flask import Blueprint, request, jsonify, g
 
 from utils.database import (get_kbot_connection, get_kbot_comun_connection,
-                            kbot_server_address, legacy_server_address)
+                            kbot_server_address)
 from routes.auth.session_store import STORE, REASON_CONTEXT_MISMATCH, SCOPE_FULL, SCOPE_PASSWORD_CHANGE
 from routes.auth.guard import require_session, require_session_any_scope, json_response
 from routes.auth import account_state, password_policy
@@ -351,18 +350,6 @@ def auth_login():
         "SessionContext": session_context,
         "LastSS": access["LastSS"],             # runtime hint for the main form (may be null)
     }), 200
-
-
-@auth_bp.route("/api/auth/session/robot", methods=["POST"])
-@require_session
-def auth_session_robot():
-    """Slice 0097-16: {"working": true} when the FOREXE robot starts, false when it ends or fails.
-    Two requests per run, no heartbeat; see session_store.set_hold."""
-    working = (request.get_json(silent=True) or {}).get("working")
-    if not isinstance(working, bool):
-        return json_response({"error": "Cerere incompletă."}, 400)
-    STORE.set_hold(g.session_token, working)
-    return jsonify({"ok": True})
 
 
 # ---------------------------------------------------------------------------
@@ -703,8 +690,9 @@ def auth_password_change():
     """
     Body: { "current_password", "code", "new_password" }
     Verifies the code kept on the session, checks the new password, changes it on the
-    K-BOT server AS the operator, then best-effort on the legacy server.
-    Answer: { "ok": true, "legacy_updated": true|false }
+    K-BOT server AS the operator.
+    Answer: { "ok": true, "legacy_updated": true, "relogin_required": ... } -- `legacy_updated` is a constant kept
+    only for K-BOT builds older than slice ME13-03, which read it; nothing is done on any other server.
     """
     data = request.get_json(silent=True) or {}
     current_password = data.get("current_password") or ""
@@ -774,19 +762,7 @@ def auth_password_change():
     # Done on the authoritative server: the code is spent whatever happens next.
     STORE.delete_note(g.session_token, _PWD_CODE_NOTE)
 
-    # Same account on the legacy server (Access clients): best effort, reported honestly.
-    legacy_updated = False
-    try:
-        legacy_host, legacy_port = legacy_server_address()
-        _set_operator_password(legacy_host, legacy_port, username, current_password, new_password)
-        legacy_updated = True
-    except Exception as err:
-        logger.warning("legacy password change skipped for %s: %s",
-                       mailer.mask_address(username), err)
-
-    _log_action(username, s.db_name or None, "PASSWORD_CHANGE",
-                detalii=("legacy ok" if legacy_updated else "legacy NOT updated"),
-                masina=s.pcname, ip=ip)
+    _log_action(username, s.db_name or None, "PASSWORD_CHANGE", masina=s.pcname, ip=ip)
 
     # Finish: clear MustChangePassword, bump AuthVersion, kill EVERY old session of the account.
     was_restricted = s.scope != SCOPE_FULL
@@ -801,7 +777,8 @@ def auth_password_change():
                                  "Autentificați-vă din nou cu parola nouă."}), 500
     STORE.revoke_user(username)
 
-    answer = {"ok": True, "legacy_updated": legacy_updated, "relogin_required": was_restricted}
+    # ME13-03: the password is no longer mirrored on the old (Access) server; the constant only keeps older clients quiet.
+    answer = {"ok": True, "legacy_updated": True, "relogin_required": was_restricted}
     if not was_restricted:
         # A voluntary change from a normal session: hand back a fresh token of the same
         # unit so the operator keeps working without logging in again.

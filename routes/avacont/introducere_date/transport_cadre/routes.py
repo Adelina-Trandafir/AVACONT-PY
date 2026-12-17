@@ -84,8 +84,8 @@ def months(p_conn, p_cursor, p_sid):
 def people(p_conn, p_cursor, p_sid):
     name = decont.required_text(request.args, "nume", 120)
     escaped = name.replace("!", "!!").replace("%", "!%").replace("_", "!_")
-    p_cursor.execute("SELECT IdOm AS idOm, Nume AS nume, CNP AS cnp FROM Persoane WHERE Nume LIKE %s ESCAPE '!' "
-                     "ORDER BY Nume, CNP LIMIT 100", (f"%{escaped}%",))
+    p_cursor.execute("SELECT IdOm AS idOm, Nume AS nume, CNP AS cnp, IFNULL(Oras, '') AS oras FROM Persoane "
+                     "WHERE Nume LIKE %s ESCAPE '!' ORDER BY Nume, CNP LIMIT 100", (f"%{escaped}%",))
     return p_cursor.fetchall()
 
 
@@ -101,22 +101,26 @@ def teacher_add(p_conn, p_cursor, p_sid):
     address = str(body.get("adresa") or "").strip()
     if len(address) > 255:
         raise NavetaError("Adresa poate avea cel mult 255 de caractere.")
+    city = str(body.get("oras") or "").strip()
+    if len(city) > 100:
+        raise NavetaError("Orașul poate avea cel mult 100 de caractere.")
     p_cursor.execute("SELECT Nume FROM Persoane WHERE CNP = %s", (code,))
     existing = p_cursor.fetchone()
     if existing is not None:
         raise NavetaError(f"CNP-ul există deja în nomenclator: {existing['Nume']}.", 409)
-    p_cursor.execute("INSERT INTO Persoane (CNP, Nume, Adresa) VALUES (%s, %s, %s)", (code, name, address or None))
+    p_cursor.execute("INSERT INTO Persoane (CNP, Nume, Adresa, Oras) VALUES (%s, %s, %s, %s)",
+                     (code, name, address or None, city or None))
     person_id = p_cursor.lastrowid
     p_conn.commit()
-    return {"idOm": person_id, "nume": name, "cnp": code}
+    return {"idOm": person_id, "nume": name, "cnp": code, "oras": city}
 
 
 @avacont_bp.get(ROOT + "/nomenclator-persoane")
 @require_session
 @endpoint
 def people_catalog(p_conn, p_cursor, p_sid):
-    p_cursor.execute("SELECT IdOm AS idOm, Nume AS nume, CNP AS cnp, IFNULL(Adresa, '') AS adresa FROM Persoane "
-                     "ORDER BY Nume, CNP")
+    p_cursor.execute("SELECT IdOm AS idOm, Nume AS nume, CNP AS cnp, IFNULL(Adresa, '') AS adresa, IFNULL(Oras, '') AS oras "
+                     "FROM Persoane ORDER BY Nume, CNP")
     return p_cursor.fetchall()
 
 
@@ -148,6 +152,23 @@ def route(p_conn, p_cursor, p_sid):
     stations, products, _ = catalog.route(p_cursor, selected_month(), *selected_route())
     return {"statii": stations, "produse": [{"cod": key, "denumire": catalog.PRODUCTS[key], "zile": product["zile"]}
                                            for key, product in products.items() if key in catalog.PRODUCTS]}
+
+
+@avacont_bp.get(ROOT + "/statii")
+@require_session
+@endpoint
+def station_list(p_conn, p_cursor, p_sid):
+    """SLICE-SC01-13: every station name of the month's publication, once (the localities of the own-car choice)."""
+    return catalog.station_names(p_cursor, selected_month())
+
+
+@avacont_bp.get(ROOT + "/drum-scurt")
+@require_session
+@endpoint
+def shortest_route(p_conn, p_cursor, p_sid):
+    """SLICE-SC01-13: the cheapest route of the catalog between two stations (the price stands for the distance)."""
+    return catalog.shortest(p_cursor, selected_month(), decont.required_text(request.args, "plecare", 255),
+                            decont.required_text(request.args, "sosire", 255), decont.required_text(request.args, "produs", 35))
 
 
 @avacont_bp.get(ROOT + "/tarif")

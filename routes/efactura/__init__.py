@@ -28,7 +28,8 @@ the bottom, so `efactura_bp` must exist BEFORE that import (same pattern as rout
     primite_vercon_routes.py /api/efactura/vercon/..., /api/efactura/primite/<id>/vercon...    (slice 00EF-45 = EV01)
     primite_contari_routes.py  the «Contari» of received invoices; calculation and save live in avacont/.../NoteC_contari* (SLICE-AV08-04) (slice 01EF-02)
     primite_arhiva.py / primite_arhiva_routes.py   archive of the received invoices: list, archive, take out                 (slice 01EF-03)
-    primite_access.py / primite_access_legare.py / primite_access_routes.py  preluare from and trimitere to the Access store (slice 00EF-43)
+    primite_access.py / primite_access_jurnal.py / primite_access_legare.py / primite_access_routes.py  DEPRECATED (ME13-02): preluare from and
+        trimitere to the Access store (slice 00EF-43). The K-BOT client no longer has the buttons; the routes are NOT registered, the files stay.
 
 SECRETS: the client secret, the encryption key and both tokens exist on this server only. No route
 returns them and no log line prints them.
@@ -43,6 +44,6 @@ from . import trimitere_routes  # noqa: E402,F401  registers the send / state / 
 from . import primite_routes  # noqa: E402,F401  registers the received-invoice routes (slice 00EF-17)
 from . import primite_ke_routes  # noqa: E402,F401  registers the invoice <-> reception links (slices KE01..KE07)
 from . import primite_vercon_routes  # noqa: E402,F401  registers the sending of a received invoice to VERCON (slice 00EF-45 = EV01)
-from . import primite_access_routes  # noqa: E402,F401  registers the exchange with the Access e-invoice store (slice 00EF-43)
+# ME13-02: primite_access_routes (the exchange with the Access e-invoice store, slice 00EF-43) is no longer imported: DEPRECATED, kept on disk.
 from . import primite_arhiva_routes  # noqa: E402,F401  registers the archive of the received invoices (slice 01EF-03)
 from . import primite_contari_routes  # noqa: E402,F401  registers the calculation of the «Contari» (slice 01EF-02)

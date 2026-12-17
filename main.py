@@ -30,7 +30,7 @@ from routes.clasificatii import clasificatii_bp
 from routes.mfp import mfp_bp  
 from routes.forexe import forexe_bp  # Importam Blueprint-ul FOREXE (ListaAngajamente)
 from routes.auth import auth_bp  # Importam Blueprint-ul de login al aplicatiei K-BOT
-from routes.migrare.migrare import migrare_bp  # felia 0044: migrarea prin fisier .accdb impins
+# ME13-02: routes/migrare (migrarea prin fisier .accdb impins, felia 0044) este DEPRECATED si scos din program: vezi routes/migrare/DEPRECATED.md
 from routes.update import update_bp  # slice 0067: application update channel (public, read-only)
 from routes.legacy_updater import legacy_updater_bp  # TEMPORARY: old X-Api-Key update routes for not-yet-updated clients
 from routes.inregistrare.inregistrare import inregistrare_bp  # felia 0075: pagina publica de inregistrare
@@ -48,7 +48,7 @@ from routes.logs import logs_bp  # slice 0089: the caller's own server / timing 
 from routes.help_feedback import help_feedback_bp  # slice 0000-21: help questions + ratings (nothing about who)
 from routes.error_report import error_report_bp  # slice 0112-04: POST /api/errors/report (error sent from the message window)
 from routes.setari import setari_bp  # slice 0100-02: GET /api/setari (the settings the server decides)
-from routes.access import access_bp  # slice 0104: POST /api/access/client-type (public: Access client or not)
+from routes.access import access_bp  # ME13-02: doar un raspuns fix pentru clientii mai vechi (vezi routes/access.py)
 from routes.efactura import efactura_bp  # slice 00EF-04: /api/efactura/token/* (ANAF e-Factura token, bearer)
 from routes.efactura.fiscolino_routes import fiscolino_efactura_bp  # SLICE-FS02-01
 from routes.adechit import adechit_bp
@@ -110,7 +110,6 @@ app.register_blueprint(clasificatii_bp)
 app.register_blueprint(mfp_bp)
 app.register_blueprint(forexe_bp)  # Inregistram Blueprint-ul FOREXE
 app.register_blueprint(auth_bp)  # Inregistram Blueprint-ul de login
-app.register_blueprint(migrare_bp)
 app.register_blueprint(update_bp)
 app.register_blueprint(legacy_updater_bp)  # TEMPORARY bridge; LEGACY_UPDATER_ENABLED=False in config.py retires it
 app.register_blueprint(inregistrare_bp)  # Inregistrarea publica a unei unitati noi
@@ -125,7 +124,7 @@ app.register_blueprint(logs_bp)  # slice 0089: GET /api/logs/server, /api/logs/t
 app.register_blueprint(help_feedback_bp)  # slice 0000-21: POST /api/help/feedback
 app.register_blueprint(error_report_bp)  # slice 0112-04: POST /api/errors/report
 app.register_blueprint(setari_bp)  # slice 0100-02: GET /api/setari
-app.register_blueprint(access_bp)  # slice 0104: POST /api/access/client-type
+app.register_blueprint(access_bp)  # ME13-02: POST /api/access/client-type, raspuns fix {"access": 0}
 app.register_blueprint(efactura_bp)  # slice 00EF-04: /api/efactura/token/start, /cod, /stare
 app.register_blueprint(fiscolino_efactura_bp)
 app.register_blueprint(adechit_bp)

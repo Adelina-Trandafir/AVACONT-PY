@@ -8,6 +8,10 @@ The columns CodProgBug, Sect, CbAn0.. of the old XML history were removed (sql/A
 
     GET  /api/forexe/finantare/bugete-trim   {"cui_unitate", "versiuni": [ {id_finantare, denumire, data_text, data, motiv, tip, an, nr_linii} ]}
                                              only the versions whose quarters are saved (ORG_Buget.DataVersiune is not NULL)
+    GET  /api/forexe/finantare/bugete-trim/linii?an=2026   (slice AV25-07)
+                                             {"versiuni": [ {id_finantare, denumire, data_text, data, motiv, tip,
+                                                             "linii": [ {venit, id, ss, clsf, denumire, trim1..4} ]} ]}
+                                             id = IdClsf, or IdClsfV on a revenue line; the amounts as text or null
     POST /api/forexe/finantare/bugete-trim   one version: {"id_finantare", "denumire", "data_text", "data", "motiv", "tip", "cui_unitate",
                                                            "linii": [ {sursa, cf, ce, trim1..4} ]}
                                              -> {"salvat": true} or {"salvat": false, "existent": true}
@@ -177,6 +181,67 @@ def get_finantare_bugete_trim():
             conn.close()
 
 
+_SQL_VERSIUNI_AN = (
+    "SELECT IdOrgBuget, IdBugetFinantare, Denumire, DataText, DataVersiune, Motiv, Tip, TipBug FROM ORG_Buget "
+    "WHERE DataVersiune IS NOT NULL AND An = %s ORDER BY DataVersiune, IdBugetFinantare"
+)
+_SQL_LINII_CHELTUIALA = (
+    "SELECT L.IdOrgBuget, L.IdClsf AS Id, C.SS AS SS, C.Clsf AS Clsf, C.Denumire, L.Trim1, L.Trim2, L.Trim3, L.Trim4 "
+    "FROM ORG_BugetCheltuiala L JOIN ORG_Buget B ON B.IdOrgBuget = L.IdOrgBuget "
+    "JOIN Clasificatii C ON C.IDClsf = L.IdClsf "
+    "WHERE B.DataVersiune IS NOT NULL AND B.An = %s ORDER BY C.SS, C.Clsf"
+)
+_SQL_LINII_VENIT = (
+    "SELECT L.IdOrgBuget, L.IdClsfV AS Id, C.SS AS SS, CONCAT_WS('.', C.Capitol, C.SubCapitol, C.Paragraf) AS Clsf, "
+    "C.Denumire, L.Trim1, L.Trim2, L.Trim3, L.Trim4 "
+    "FROM ORG_BugetVenit L JOIN ORG_Buget B ON B.IdOrgBuget = L.IdOrgBuget "
+    "JOIN Clasificatii_Venituri C ON C.IdClsfV = L.IdClsfV "
+    "WHERE B.DataVersiune IS NOT NULL AND B.An = %s ORDER BY C.SS, C.Capitol, C.SubCapitol, C.Paragraf"
+)
+
+
+@forexe_bp.route("/api/forexe/finantare/bugete-trim/linii", methods=["GET"])
+@require_session
+def get_finantare_bugete_trim_linii():
+    """The saved versions of one year with their lines (slice AV25-07): what the window of finantare.org shows."""
+    refuz = _refuza_rol()
+    if refuz is not None:
+        return refuz
+    db_name = g.session.db_name
+    conn = None
+    try:
+        an = _intreg(request.args.get("an"), "an")
+        conn = get_kbot_connection(db_name)
+        if not _are_coloanele(conn.cursor(), db_name):
+            return _fara_coloanele()
+        cursor = conn.cursor(dictionary=True)
+        cursor.execute(_SQL_VERSIUNI_AN, (an,))
+        versiuni = []
+        dupa_id = {}
+        for r in cursor.fetchall():
+            versiune = {"id_finantare": int(r["IdBugetFinantare"]), "denumire": r["Denumire"], "data_text": r["DataText"],
+                        "data": r["DataVersiune"].isoformat(), "motiv": r["Motiv"], "tip": r["Tip"], "fel": r["TipBug"],
+                        "linii": []}
+            versiuni.append(versiune)
+            dupa_id[int(r["IdOrgBuget"])] = versiune
+        for venit, sql in ((False, _SQL_LINII_CHELTUIALA), (True, _SQL_LINII_VENIT)):
+            cursor.execute(sql, (an,))
+            for r in cursor.fetchall():
+                linie = {"venit": venit, "id": int(r["Id"]), "ss": r["SS"], "clsf": r["Clsf"], "denumire": r["Denumire"]}
+                for nume, coloana in zip(_TRIM, _COLOANE_SUME):
+                    linie[nume] = None if r[coloana] is None else str(r[coloana])
+                dupa_id[int(r["IdOrgBuget"])]["linii"].append(linie)
+        return json_utf8({"versiuni": versiuni}, 200)
+    except _Refuz as e:
+        return json_utf8({"error": str(e)}, 400)
+    except Exception as e:
+        logger.error("[forexe.finantare_buget_trim] GET linii: %s", e, exc_info=True)
+        return json_utf8({"error": "Versiunile de buget salvate nu au putut fi citite."}, 500)
+    finally:
+        if conn is not None:
+            conn.close()
+
+
 def _planifica(cursor, id_buget, chei):
     """
     For a version that already has its lines: the id of the line to update for each key, or None to insert one.
@@ -223,6 +288,10 @@ def post_finantare_buget_trim():
             data_versiune = date.fromisoformat(str(corp.get("data") or ""))
         except ValueError as err:
             raise _Refuz("Data versiunii lipsește sau nu este o dată.") from err
+        # What the file holds («influente» / «total»), kept in ORG_Buget.TipBug (slice AV25-07).
+        fel = _text(corp.get("fel"), 10, "fel")
+        if fel not in ("", "influente", "total"):
+            raise _Refuz("Câmpul «fel» nu este cunoscut: «%s»." % fel)
         brute = corp.get("linii")
         if not isinstance(brute, list) or not brute:
             raise _Refuz("Fișierul versiunii nu are nicio linie de buget.")
@@ -271,13 +340,13 @@ def post_finantare_buget_trim():
 
         if id_buget is None:
             cursor.execute(
-                "INSERT INTO ORG_Buget (IdBugetFinantare, Denumire, DataText, An, CuiIp, DataVersiune, Motiv, Tip) "
-                "VALUES (%s, %s, %s, %s, %s, %s, %s, %s)",
-                (id_finantare, denumire, data_text, data_versiune.year, cui_fisier, data_versiune, motiv, tip))
+                "INSERT INTO ORG_Buget (IdBugetFinantare, Denumire, DataText, An, CuiIp, DataVersiune, Motiv, Tip, TipBug) "
+                "VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s)",
+                (id_finantare, denumire, data_text, data_versiune.year, cui_fisier, data_versiune, motiv, tip, fel))
             id_buget = cursor.lastrowid
         else:
-            cursor.execute("UPDATE ORG_Buget SET DataVersiune = %s, Motiv = %s, Tip = %s WHERE IdOrgBuget = %s",
-                           (data_versiune, motiv, tip, id_buget))
+            cursor.execute("UPDATE ORG_Buget SET DataVersiune = %s, Motiv = %s, Tip = %s, TipBug = %s WHERE IdOrgBuget = %s",
+                           (data_versiune, motiv, tip, fel, id_buget))
         for venit, cheie, linie in chei:
             tabela, coloana = _tabela(venit)
             valori = [linie[n] for n in _TRIM]

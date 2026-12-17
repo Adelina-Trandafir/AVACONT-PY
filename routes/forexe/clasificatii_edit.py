@@ -85,6 +85,7 @@ from utils.subunitati_copil import child_sources
 from utils.unitati_proiect import not_project
 
 from . import forexe_bp
+from .finantare_valori import cantitati, normalizeaza_document, valori_finantare
 from .budget_on_day import as_day, budget_on_day
 
 logger = logging.getLogger(__name__)
@@ -127,10 +128,12 @@ _SQL_CORRECTIONS = (
     " WHERE IdClsf = %s AND YEAR(Data) = %s "
     " ORDER BY Data, Document, ID"
 )
+_SQL_BUDGET_NOW = (
+    "SELECT SursaValori, Trim1, Trim2, Trim3, Trim4 FROM Clasificatii_Buget "
+    " WHERE IdBuget = %s AND IdClsf = %s AND An = %s FOR UPDATE"
+)
 _SQL_BUDGET_UPDATE = (
-    "UPDATE Clasificatii_Buget "
-    "   SET SursaValori = IF(SursaValori = 2 AND NOT (Trim1 <=> %s AND Trim2 <=> %s AND Trim3 <=> %s AND Trim4 <=> %s), 3, SursaValori), "
-    "       DataInceput = %s, Trim1 = %s, Trim2 = %s, Trim3 = %s, Trim4 = %s "
+    "UPDATE Clasificatii_Buget SET SursaValori = %s, DataInceput = %s, Trim1 = %s, Trim2 = %s, Trim3 = %s, Trim4 = %s "
     " WHERE IdBuget = %s AND IdClsf = %s AND An = %s"
 )
 _SQL_BUDGET_INSERT = (
@@ -138,11 +141,12 @@ _SQL_BUDGET_INSERT = (
     "VALUES (%s, %s, %s, %s, %s, %s, %s, %s)"
 )
 _SQL_BUDGET_DELETE = "DELETE FROM Clasificatii_Buget WHERE IdBuget = %s AND IdClsf = %s"
+_SQL_CORRECTION_NOW = (
+    "SELECT SursaValori, Trim1, Trim2, Trim3, Trim4 FROM Clasificatii_Rectificari WHERE ID = %s AND IdClsf = %s FOR UPDATE"
+)
 _SQL_CORRECTION_UPDATE = (
-    "UPDATE Clasificatii_Rectificari "
-    "   SET SursaValori = IF(SursaValori = 2 AND NOT (Trim1 <=> %s AND Trim2 <=> %s AND Trim3 <=> %s AND Trim4 <=> %s), 3, SursaValori), "
-    "       Document = %s, Data = %s, Trim1 = %s, Trim2 = %s, Trim3 = %s, Trim4 = %s "
-    " WHERE ID = %s AND IdClsf = %s"
+    "UPDATE Clasificatii_Rectificari SET SursaValori = %s, Document = %s, Data = %s, Trim1 = %s, Trim2 = %s, Trim3 = %s, "
+    "       Trim4 = %s WHERE ID = %s AND IdClsf = %s"
 )
 _SQL_CORRECTION_INSERT = (
     "INSERT INTO Clasificatii_Rectificari "
@@ -183,6 +187,38 @@ def _sursa(value) -> int:
     """Slice AV25-06: where the values of a row come from: 1 = typed by hand, 2 = taken from finantare.org, 3 = taken from
     finantare.org and then changed by hand."""
     return int(value) if value in (1, 2, 3) else 1
+
+
+def _fin(valori):
+    """The quarters of finantare.org as the client reads them, or None when they are not known."""
+    if valori is None:
+        return None
+    return {q: float(v) for q, v in zip(_QUARTERS, valori)}
+
+
+def _origine(rand, valori) -> dict:
+    """Slice AV25-08: "sursa" and "fin" of a row as read. A row changed by hand whose quarters are those of finantare.org
+    again is a row of finantare.org."""
+    sursa = _sursa(rand["SursaValori"])
+    if sursa == 3 and valori is not None and cantitati(rand[c] for c in ("Trim1", "Trim2", "Trim3", "Trim4")) == valori:
+        sursa = 2
+    return {"sursa": sursa, "fin": _fin(valori) if sursa != 1 else None}
+
+
+def _sursa_noua(rand, sume: list, valori) -> int:
+    """Slice AV25-08: the source of a row that is being saved with the quarters `sume`. `rand` is the row as it is now.
+    Typed by hand stays typed by hand; a row of finantare.org is 2 while it holds its quarters, 3 when it does not."""
+    if rand is None:
+        return 1
+    sursa = _sursa(rand["SursaValori"])
+    if sursa == 1:
+        return 1
+    noi = cantitati(sume)
+    if valori is not None and noi == valori:
+        return 2
+    if sursa == 2 and noi == cantitati(rand[c] for c in ("Trim1", "Trim2", "Trim3", "Trim4")):
+        return 2
+    return 3
 
 
 def _year(raw) -> int:
@@ -259,13 +295,14 @@ def get_clasificatii_tree():
 # Budget + corrections of one classification
 # ---------------------------------------------------------------------------
 def _read_budget(cursor, id_clsf: int, an: int) -> dict:
+    finantare = valori_finantare(cursor, an, id_clsf)
     cursor.execute(_SQL_BUDGETS, (id_clsf, an))
     budgets = [{
         "id": int(r["IdBuget"]),
         "data_inceput": r["DataInceput"].isoformat() if r["DataInceput"] is not None else None,
         "trim1": _number(r["Trim1"]), "trim2": _number(r["Trim2"]),
         "trim3": _number(r["Trim3"]), "trim4": _number(r["Trim4"]),
-        "sursa": _sursa(r["SursaValori"]),
+        **_origine(r, finantare.get((id_clsf, None))),
     } for r in cursor.fetchall()]
     cursor.execute(_SQL_CORRECTIONS, (id_clsf, an))
     corrections = [{
@@ -274,7 +311,7 @@ def _read_budget(cursor, id_clsf: int, an: int) -> dict:
         "data": r["Data"].date().isoformat() if r["Data"] is not None else None,
         "trim1": _number(r["Trim1"]), "trim2": _number(r["Trim2"]),
         "trim3": _number(r["Trim3"]), "trim4": _number(r["Trim4"]),
-        "sursa": _sursa(r["SursaValori"]),
+        **_origine(r, finantare.get((id_clsf, normalizeaza_document(r["Document"])))),
     } for r in cursor.fetchall()]
     return {"budgets": budgets, "corrections": corrections}
 
@@ -328,6 +365,7 @@ _SQL_ALL_CORRECTIONS = (
 def _read_all_budgets(cursor, an: int) -> list:
     """[{"id_clsf", "budgets": [...], "corrections": [...]}] for every classification that has a budget version or a correction."""
     by_id: dict = {}
+    finantare = valori_finantare(cursor, an)
     cursor.execute(_SQL_ALL_BUDGETS, (an,))
     for r in cursor.fetchall():
         entry = by_id.setdefault(int(r["IdClsf"]), {"id_clsf": int(r["IdClsf"]), "budgets": [], "corrections": []})
@@ -336,7 +374,7 @@ def _read_all_budgets(cursor, an: int) -> list:
             "data_inceput": r["DataInceput"].isoformat() if r["DataInceput"] is not None else None,
             "trim1": _number(r["Trim1"]), "trim2": _number(r["Trim2"]),
             "trim3": _number(r["Trim3"]), "trim4": _number(r["Trim4"]),
-            "sursa": _sursa(r["SursaValori"]),
+            **_origine(r, finantare.get((int(r["IdClsf"]), None))),
         })
     cursor.execute(_SQL_ALL_CORRECTIONS, (an,))
     for r in cursor.fetchall():
@@ -347,7 +385,7 @@ def _read_all_budgets(cursor, an: int) -> list:
             "data": r["Data"].date().isoformat() if r["Data"] is not None else None,
             "trim1": _number(r["Trim1"]), "trim2": _number(r["Trim2"]),
             "trim3": _number(r["Trim3"]), "trim4": _number(r["Trim4"]),
-            "sursa": _sursa(r["SursaValori"]),
+            **_origine(r, finantare.get((int(r["IdClsf"]), normalizeaza_document(r["Document"])))),
         })
     return [by_id[k] for k in sorted(by_id)]
 
@@ -526,7 +564,7 @@ def get_clasificatie_buget(id_clsf):
             conn.close()
 
 
-def _save_budgets(cursor, clsf: dict, an: int, body: dict):
+def _save_budgets(cursor, clsf: dict, an: int, body: dict, finantare: dict):
     """The budget versions of the year: removals first (so a date can be freed and used again in
     the same save), then every version of the request updated or added."""
     id_clsf = int(clsf["IDClsf"])
@@ -556,7 +594,9 @@ def _save_budgets(cursor, clsf: dict, an: int, body: dict):
         amounts = [_amount(row, q, where) for q in _QUARTERS]
         row_id = row.get("id")
         if row_id:
-            cursor.execute(_SQL_BUDGET_UPDATE, (*amounts, start, *amounts, int(row_id), id_clsf, an))
+            cursor.execute(_SQL_BUDGET_NOW, (int(row_id), id_clsf, an))
+            sursa = _sursa_noua(cursor.fetchone(), amounts, finantare.get((id_clsf, None)))
+            cursor.execute(_SQL_BUDGET_UPDATE, (sursa, start, *amounts, int(row_id), id_clsf, an))
         else:
             cursor.execute(_SQL_BUDGET_INSERT, (
                 id_clsf, int(clsf["IdUnitate"]), an, start, *amounts))
@@ -564,7 +604,8 @@ def _save_budgets(cursor, clsf: dict, an: int, body: dict):
 
 def _save_budget(cursor, clsf: dict, an: int, body: dict):
     id_clsf = int(clsf["IDClsf"])
-    _save_budgets(cursor, clsf, an, body)
+    finantare = valori_finantare(cursor, an, id_clsf)
+    _save_budgets(cursor, clsf, an, body, finantare)
 
     deleted = body.get("deleted") or []
     if not isinstance(deleted, list):
@@ -593,7 +634,9 @@ def _save_budget(cursor, clsf: dict, an: int, body: dict):
         amounts = [_amount(row, q, where) for q in _QUARTERS]
         row_id = row.get("id")
         if row_id:
-            cursor.execute(_SQL_CORRECTION_UPDATE, (*amounts, document, day, *amounts, int(row_id), id_clsf))
+            cursor.execute(_SQL_CORRECTION_NOW, (int(row_id), id_clsf))
+            sursa = _sursa_noua(cursor.fetchone(), amounts, finantare.get((id_clsf, normalizeaza_document(document))))
+            cursor.execute(_SQL_CORRECTION_UPDATE, (sursa, document, day, *amounts, int(row_id), id_clsf))
         else:
             cursor.execute(_SQL_CORRECTION_INSERT, (
                 id_clsf, clsf["Capitol"], clsf["Subcapitol"], clsf["Articol"], clsf["Alineat"],

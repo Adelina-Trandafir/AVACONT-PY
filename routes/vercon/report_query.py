@@ -14,9 +14,10 @@ PARAMETERS = {'start', 'end', 'document', 'variant', 'category', 'supplier', 're
 MARKER = re.compile(r'\{\{TABLE:([A-Za-z_][A-Za-z0-9_]*)\}\}')
 PARAM = re.compile(r'%\(([a-z_]+)\)s')
 STRINGS = re.compile(r"'(?:''|\\.|[^'\\])*'")
-FUNCTIONS = {'SUM', 'MIN', 'MAX', 'COUNT', 'COALESCE', 'IFNULL', 'NULLIF', 'DATE',
-             'YEAR', 'MONTH', 'DAY', 'CONCAT', 'CONCAT_WS', 'ROUND', 'ABS', 'UPPER',
-             'LOWER', 'LEFT', 'RIGHT', 'SUBSTRING', 'CAST', 'IF', 'IN', 'EXISTS'}
+# Any SQL function is allowed: only the administrator can save a definition. These
+# ones use FROM inside their own parentheses (EXTRACT(YEAR FROM d)), so that FROM
+# does not name a table.
+FROM_ARGUMENT = {'EXTRACT', 'TRIM', 'SUBSTRING', 'SUBSTR'}
 
 
 def validate(sql):
@@ -31,14 +32,19 @@ def validate(sql):
     if re.search(r'\b(IdPartener|PARTENER_ID)\b', plain, re.I):
         raise NomError('REPORT_QUERY', 'Sursa raportului trebuie să lege furnizorii exclusiv prin cod fiscal.', 422)
     plain = MARKER.sub('REPORT_TABLE', PARAM.sub('0', plain))
-    if re.search(r';|--|/\*|#|`|"|\b(INTO|OUTFILE|DUMPFILE|UPDATE|DELETE|INSERT|REPLACE|CALL|SET|WITH|FOR|LOCK|PROCEDURE|USE)\b', plain, re.I):
+    # INSERT( and REPLACE( are string functions; the bare words stay refused.
+    if re.search(r';|--|/\*|#|`|"|\b(INTO|OUTFILE|DUMPFILE|UPDATE|DELETE|CALL|SET|WITH|FOR|LOCK|PROCEDURE|USE)\b'
+                 r'|\b(INSERT|REPLACE)\b(?!\s*\()', plain, re.I):
         raise NomError('REPORT_QUERY', 'Sunt permise numai SELECT-uri fără comentarii sau efecte secundare.', 422)
     tokens = re.findall(r"'literal'|[A-Za-z_][A-Za-z0-9_]*|[(),.]|\S", plain)
     if not tokens or tokens[0].upper() != 'SELECT':
         raise NomError('REPORT_QUERY', 'Interogarea trebuie să înceapă cu SELECT.', 422)
     depth, from_depths = 0, set()
+    openers = []  # the word before each open parenthesis
     for index, token in enumerate(tokens):
         upper = token.upper()
+        if upper == 'FROM' and openers and openers[-1] in FROM_ARGUMENT:
+            continue
         if upper in ('FROM', 'JOIN'):
             following = tokens[index + 1] if index + 1 < len(tokens) else ''
             if following != 'REPORT_TABLE' and not (following == '(' and index + 2 < len(tokens) and tokens[index + 2].upper() == 'SELECT'):
@@ -49,15 +55,14 @@ def validate(sql):
         elif token == ',' and depth in from_depths:
             raise NomError('REPORT_QUERY', 'Folosiți JOIN explicit, nu tabele separate prin virgulă.', 422)
         elif token == '(':
-            previous = tokens[index - 1].upper() if index else ''
-            if re.fullmatch(r'[A-Z_][A-Z0-9_]*', previous) and previous not in FUNCTIONS and previous not in ('FROM', 'JOIN', 'AND', 'OR', 'NOT', 'AS', 'SELECT', 'WHERE', 'HAVING', 'WHEN', 'THEN', 'ELSE', 'ON'):
-                raise NomError('REPORT_QUERY', 'Funcție SQL nepermisă: ' + previous, 422)
+            openers.append(tokens[index - 1].upper() if index else '')
             depth += 1
         elif token == ')':
             from_depths.discard(depth)
             depth -= 1
             if depth < 0:
                 raise NomError('REPORT_QUERY', 'Paranteze SQL invalide.', 422)
+            openers.pop()
     if depth:
         raise NomError('REPORT_QUERY', 'Paranteze SQL invalide.', 422)
     return sql

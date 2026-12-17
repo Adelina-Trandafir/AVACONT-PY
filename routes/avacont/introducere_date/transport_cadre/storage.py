@@ -27,7 +27,8 @@ def header(p_cursor, p_sid, p_month, p_lock=False):
 
 def _presence_rows(p_cursor, p_id):
     p_cursor.execute(
-        "SELECT p.IdPontaj AS idPontaj, p.IdOm AS idOm, o.Nume AS nume, o.CNP AS cnp, p.ZileProgram AS zileProgram, "
+        "SELECT p.IdPontaj AS idPontaj, p.IdOm AS idOm, o.Nume AS nume, o.CNP AS cnp, IFNULL(o.Oras, '') AS oras, "
+        "p.ZileProgram AS zileProgram, "
         "p.ZilePrezente AS zilePrezente, p.ZileConcediu AS zileConcediu, p.ZileSuspendate AS zileSuspendate "
         "FROM NavetaCadre_Pontaj p JOIN Persoane o ON o.IdOm = p.IdOm WHERE p.IdLuna = %s ORDER BY o.Nume, p.IdPontaj", (p_id,))
     return p_cursor.fetchall()

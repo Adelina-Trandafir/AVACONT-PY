@@ -83,6 +83,59 @@ def matrix(p_cursor, p_id):
     return values
 
 
+def station_names(p_cursor, p_month):
+    """SLICE-SC01-13. Every station name of the newest publication of the month, once, in alphabetical order."""
+    p_cursor.execute(
+        f"SELECT DISTINCT s.STATII_JSON FROM {COMMON_DB}.NAVETA_TRASEE t "
+        f"JOIN {COMMON_DB}.NAVETA_STATII s ON s.ID = t.ID_STATII WHERE t.JUDET = %s AND t.LUNA = %s "
+        f"AND t.REVIZIE = (SELECT MAX(REVIZIE) FROM {COMMON_DB}.NAVETA_PUBLICATII WHERE JUDET = %s AND LUNA = %s)",
+        (PRAHOVA, p_month, PRAHOVA, p_month))
+    names = set()
+    for row in p_cursor.fetchall():
+        names.update(json.loads(row["STATII_JSON"]))
+    return sorted(names, key=str.casefold)
+
+
+def shortest(p_cursor, p_month, p_from, p_to, p_product):
+    """SLICE-SC01-13. The route of the newest publication that links two stations at the lowest price of a product.
+
+    The catalog has prices, not kilometres: the price of the segment stands for its distance (operator, 15.12.2026).
+    On a tie the route with fewer stations between the two wins, then the lower code.
+    """
+    if p_product not in PRODUCTS or p_from == p_to:
+        raise NavetaError("Alegeți un produs și două localități diferite.")
+    p_cursor.execute(
+        f"SELECT t.REVIZIE, t.GRUPA, t.COD_TRASEU, t.DENUMIRE, s.STATII_JSON, t.PRODUSE_JSON "
+        f"FROM {COMMON_DB}.NAVETA_TRASEE t JOIN {COMMON_DB}.NAVETA_STATII s ON s.ID = t.ID_STATII "
+        f"WHERE t.JUDET = %s AND t.LUNA = %s "
+        f"AND t.REVIZIE = (SELECT MAX(REVIZIE) FROM {COMMON_DB}.NAVETA_PUBLICATII WHERE JUDET = %s AND LUNA = %s) "
+        "ORDER BY t.COD_TRASEU, t.GRUPA", (PRAHOVA, p_month, PRAHOVA, p_month))
+    best, best_key = None, None
+    for row in p_cursor.fetchall():
+        stations = json.loads(row["STATII_JSON"])
+        products = json.loads(row["PRODUSE_JSON"])
+        if p_from not in stations or p_to not in stations or p_product not in products:
+            continue
+        count = len(stations)
+        values = matrix(p_cursor, products[p_product]["matrice"])
+        if len(values) != count * (count - 1) // 2:
+            raise RuntimeError("Numărul tarifelor diferă de numărul segmentelor traseului")
+        for start in (i + 1 for i, name in enumerate(stations) if name == p_from):
+            for end in (i + 1 for i, name in enumerate(stations) if name == p_to):
+                low, high = sorted((start, end))
+                value = values[(low - 1) * (2 * count - low) // 2 + high - low - 1]
+                if value is None:
+                    continue
+                key = (value, high - low, row["COD_TRASEU"])
+                if best_key is None or key < best_key:
+                    best_key = key
+                    best = {"revizie": row["REVIZIE"], "grupa": row["GRUPA"], "cod": row["COD_TRASEU"],
+                            "denumire": row["DENUMIRE"], "produs": p_product, "plecare": start, "sosire": end}
+    if best is None:
+        raise NavetaError("Nu există în catalog un traseu cu tarif între cele două localități pentru produsul ales.", 404)
+    return {"selectie": best, "tarif": quote(p_cursor, p_month, best)}
+
+
 def quote(p_cursor, p_month, p_selection):
     edition, group, code = p_selection["revizie"], p_selection["grupa"], p_selection["cod"]
     product_key, start, end = p_selection["produs"], p_selection["plecare"], p_selection["sosire"]

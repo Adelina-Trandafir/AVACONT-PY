@@ -6,26 +6,19 @@ Two PUBLIC routes -- no bearer, no API key. The client checks BEFORE login, when
 holds no credential at all (ApiOptions: bearer only, issued at login), and the
 package is the same thing handed out as the installer, so nothing here is secret.
 
-    GET /api/update/latest?access=0|1    -> the small JSON below (200) or 404 when
-                                            nothing was ever published for that kind.
-    GET /api/update/download?access=0|1  -> the package named in latest.json, as a file.
+    GET /api/update/latest    -> the small JSON below (200) or 404 when nothing was ever published.
+    GET /api/update/download  -> the package named in latest.json, as a file.
 
-Slice 0104 -- TWO kinds of client, two packages. `access=1` is the package WITH the
-Access components (the Migrare folder + KBot.Access.dll), `access=0` the one WITHOUT them. The
-client learns which it is from POST /api/access/client-type (routes/access.py) and then
-asks for its own kind. `access` missing = 1: every client built before this slice is
-an Access client and never sends the parameter. Any other value is a 400, never a guess.
+Slice ME13-02 -- ONE package for every client. Until then (slice 0104) there were two, with and
+without the Access components, and the client said which it wanted with `?access=0|1`. That
+query parameter is still sent by clients built before ME13-02; it is IGNORED now (a value that
+is not 0 or 1 is no longer a 400 either), and every client gets the same package.
 
 Everything is read from ONE folder, UPDATE_DIR. `push-update.ps1` on the build PC
-fills it over SFTP: the packages and, last, `latest.json`. latest.json holds one block
-per kind (a kind that was never published is simply absent):
+fills it over SFTP: the package and, last, `latest.json`. latest.json IS the block (the old
+shape, again the only one the push scripts write):
 
     {
-      "access":     { <block> },
-      "non_access": { <block> }
-    }
-
-    <block> = {
       "version":       "1.0.31.0",        # KBot.App FileVersion inside the package
       "minimum":       "1.0.30.0",        # clients below this MUST update
       "file":          "KBot_1.0.31.0.zip",
@@ -36,8 +29,8 @@ per kind (a kind that was never published is simply absent):
     }
 
 Playwright driver package (the .playwright folder: node.exe + cli, ~100 MB, unchanged for months).
-It is NOT inside the app packages: latest.json may carry ONE shared top-level `driver` block
-(same for both kinds), written by push-update.ps1 only when the Playwright version changes:
+It is NOT inside the app packages: latest.json may carry ONE top-level `driver` block,
+written by push-update.ps1 only when the Playwright version changes:
 
     "driver": { "version": "1.49.0", "file": "KBot_Driver_1.49.0.zip", "size": 1, "sha256": "..." }
 
@@ -74,9 +67,8 @@ by ANAF's push-scheme.ps1. No `minimum`: the program only compares size and sha2
     GET /api/update/fiscolino-scheme/latest -> that block (200) or 404 when never published.
     GET /api/update/fiscolino-scheme        -> the package it names, as a file.
 
-The OLD shape -- the block itself at the top level, written before slice 0104 -- is still
-read, as the "access" block: the first push after this slice rewrites the file in the
-new shape and keeps that block under "access".
+A latest.json of slice 0104 (one block per kind, "non_access" and "access") is still read: the
+"non_access" block counts (the package without the Access components), else the "access" one.
 
 The push script uploads to `*.part` and renames into place, and writes latest.json
 AFTER the package, so a reader never sees a version whose file is not there yet.
@@ -116,9 +108,8 @@ _VERSION_RE = re.compile(r"^\d+(\.\d+){1,3}$")
 
 _REQUIRED_KEYS = ("version", "minimum", "file", "size", "sha256")
 
-# The two blocks of latest.json (slice 0104).
-KIND_ACCESS = "access"
-KIND_NON_ACCESS = "non_access"
+# The two blocks a latest.json of slice 0104 holds; read only for such a file (see read_latest).
+_LEGACY_BLOCKS = ("non_access", "access")
 
 
 def _default_update_dir():
@@ -145,21 +136,8 @@ class LatestInvalid(Exception):
     """latest.json exists but cannot be trusted (500)."""
 
 
-def parse_access_param(raw):
-    """
-    The `access` query parameter: "1" -> True, "0" -> False, absent -> True (a client from
-    before slice 0104 never sends it and is an Access client). Anything else raises
-    ValueError -- the route answers 400, it does not guess which package to hand out.
-    """
-    if raw is None or raw == "1":
-        return True
-    if raw == "0":
-        return False
-    raise ValueError(f"access={raw!r}")
-
-
 def _validate_block(data, where, required=_REQUIRED_KEYS):
-    """One block: the whole old file, or latest.json["access"] / latest.json["non_access"]."""
+    """One block: the whole file, or one of the two blocks of a latest.json of slice 0104."""
     if not isinstance(data, dict):
         raise LatestInvalid(f"{where}: not an object")
     for key in required:
@@ -281,13 +259,11 @@ def read_fiscolino_scheme(update_dir=None):
     return _validate_block(data, FISCOLINO_SCHEME_NAME, required=("version", "file", "size", "sha256"))
 
 
-def read_latest(update_dir=None, access=True):
+def read_latest(update_dir=None):
     """
-    Read and validate latest.json and return the block of the asked kind (access=True ->
-    "access", False -> "non_access"), as written by the push script.
-    Raises LatestUnavailable when the file is absent or has no block of that kind (nothing
-    was published for it), LatestInvalid when it is unreadable, not JSON, or the block is
-    missing a key or names a file that is not a plain name.
+    Read and validate latest.json and return the block of the one package, as written by the push script.
+    Raises LatestUnavailable when the file is absent (nothing was published), LatestInvalid when it is
+    unreadable, not JSON, or the block is missing a key or names a file that is not a plain name.
     """
     update_dir = update_dir or get_update_dir()
     path = os.path.join(update_dir, LATEST_NAME)
@@ -301,16 +277,12 @@ def read_latest(update_dir=None, access=True):
     if not isinstance(data, dict):
         raise LatestInvalid(f"{LATEST_NAME}: not an object")
 
-    kind = KIND_ACCESS if access else KIND_NON_ACCESS
-    if KIND_ACCESS in data or KIND_NON_ACCESS in data:
-        # The shape of slice 0104: one block per kind.
-        if kind not in data:
-            raise LatestUnavailable(f"{path} [{kind}]")
-        return _validate_block(data[kind], f"{LATEST_NAME}[{kind}]")
-
-    # The old shape: the block IS the file, and it was always the Access package.
-    if not access:
-        raise LatestUnavailable(f"{path} [{kind}]")
+    if any(k in data for k in _LEGACY_BLOCKS):
+        # A file of slice 0104: one block per kind. The package without the Access components is the one
+        # closest to today's single package: take it, else the other.
+        for kind in _LEGACY_BLOCKS:
+            if kind in data:
+                return _validate_block(data[kind], f"{LATEST_NAME}[{kind}]")
     return _validate_block(data, LATEST_NAME)
 
 
@@ -320,13 +292,9 @@ def _error(message, reason, status):
 
 @update_bp.route("/api/update/latest", methods=["GET"])
 def latest():
-    """The published version of the asked kind (?access=0|1), or 404 when nothing has been published for it."""
+    """The published version, or 404 when nothing has been published (the old ?access= is ignored)."""
     try:
-        access = parse_access_param(request.args.get("access"))
-    except ValueError:
-        return _error("Parametrul «access» trebuie să fie 0 sau 1.", "ACCESS_PARAM_INVALID", 400)
-    try:
-        data = read_latest(access=access)
+        data = read_latest()
     except LatestUnavailable:
         return _error("Nu există nicio actualizare publicată.", "NO_UPDATE_PUBLISHED", 404)
     except LatestInvalid as e:
@@ -354,13 +322,9 @@ def latest():
 
 @update_bp.route("/api/update/download", methods=["GET"])
 def download():
-    """The package latest.json names for the asked kind (?access=0|1), streamed as a file (Range supported)."""
+    """The package latest.json names, streamed as a file (Range supported; the old ?access= is ignored)."""
     try:
-        access = parse_access_param(request.args.get("access"))
-    except ValueError:
-        return _error("Parametrul «access» trebuie să fie 0 sau 1.", "ACCESS_PARAM_INVALID", 400)
-    try:
-        data = read_latest(access=access)
+        data = read_latest()
     except LatestUnavailable:
         return _error("Nu există nicio actualizare publicată.", "NO_UPDATE_PUBLISHED", 404)
     except LatestInvalid as e:
@@ -554,15 +518,16 @@ def fiscolino_scheme_download():
         return _error("Pachetul de scheme nu a putut fi trimis.", "PACKAGE_SEND_FAILED", 500)
 
 
-# The first install of a NEW user (no Access): the Inno Setup .exe, not the update zip.
+# The first install of a NEW user: the Inno Setup .exe (KBot_Setup_<stamp>.exe; slice ME13-02: no
+# more "_noaccess" in the name, but an older one is still taken), not the update zip.
 # It is uploaded by hand next to latest.json under its build name and the newest one wins,
 # so a new build needs no config change.
-_SETUP_RE = re.compile(r"^[A-Za-z0-9._-]+_noaccess\.exe$")
+_SETUP_RE = re.compile(r"^KBot_Setup_[A-Za-z0-9._-]+\.exe$")
 
 
 def newest_setup_name(update_dir=None):
     """
-    File name of the newest *_noaccess.exe in the update folder, or None. The version
+    File name of the newest KBot_Setup_*.exe in the update folder, or None. The version
     and the rest of the name do not matter: whichever such file is there is the one.
     Newest = last modified, so a rebuilt installer wins whatever it is called.
     """
@@ -579,8 +544,8 @@ def newest_setup_name(update_dir=None):
 @update_bp.route("/api/update/setup/<path:file_name>", methods=["GET"])
 def setup(file_name=None):
     """
-    The installer .exe for a first install (clients without Access), streamed as a file.
-    With a name in the address that exact file is sent (it must be a *_noaccess.exe in the
+    The installer .exe for a first install, streamed as a file.
+    With a name in the address that exact file is sent (it must be a KBot_Setup_*.exe in the
     update folder); without one, or when that file is gone, the newest one is.
     """
     update_dir = get_update_dir()
